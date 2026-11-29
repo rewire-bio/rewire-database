@@ -247,7 +247,7 @@ export function checkPageMetadata(
   if (structured.some((d) => d["@type"] === "ItemList") && (expected.path === "/" || expected.path.startsWith("/use-cases/"))) {
     allowed.push("ItemList");
   }
-  if (structured.some((d) => d["@type"] === "SoftwareApplication") && (expected.path.includes("/model/") || expected.path.startsWith("/models/"))) {
+  if (structured.some((d) => d["@type"] === "SoftwareApplication") && (expected.path.includes("/model/") || expected.path.startsWith("/models/") || expected.canonical.includes("/model/"))) {
     allowed.push("SoftwareApplication");
   }
   if (structured.some((d) => d["@type"] === "Dataset") && (expected.path.includes("/benchmark/") || expected.path.startsWith("/benchmarks/") || expected.path.startsWith("/use-cases/"))) {

@@ -71,9 +71,9 @@ function mapping(): ResolvedMapping {
 }
 function detail(entry: UseCase, mappings: ResolvedMapping[] = []): UseCaseDetail {
   return {
-    release_id: "fixture", input_sha256: "a".repeat(64), use_case: entry, mappings, sources: [record("source", "source")],
+    release_id: "fixture", input_sha256: "a".repeat(64), use_case: entry, records: {}, mappings, sources: [record("source", "source")],
     evaluations_total: mappings.reduce((sum, mapping) => sum + mapping.evaluations.length, 0), evaluations_next_cursor: null,
-  };
+  } as UseCaseDetail;
 }
 function detailMarkup(entry: UseCase, mappings: ResolvedMapping[] = []) {
   state.get.mockReturnValue(detail(entry, mappings));

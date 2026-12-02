@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 import { createCatalogueQuery, type CatalogueSnapshot } from "../shared/omics/catalogue-query";
 import { getLiterature } from "../lib/benchmark-literature";
 import { DOMAINS } from "../lib/benchmark-catalog";
@@ -40,17 +41,15 @@ const SERVER_NODE_FLAGS = ["--max-old-space-size=768"];
 const MAX_USE_CASE_HTML_BYTES = 3_000_000;
 const PORT = 8793;
 const ORIGIN = "https://benchmarks.rewirebio.io";
-const origin = `http://127.0.0.1:${PORT}`;
+export const SSR_ORIGIN = `http://127.0.0.1:${PORT}`;
 const FRONTEND = "0".repeat(40);
-const get = (pathname: string, headers: Record<string, string> = {}) =>
-  fetch(new URL(pathname, origin), { headers, redirect: "manual", signal: AbortSignal.timeout(60_000) });
+export const fetchLocal = (pathname: string, headers: Record<string, string> = {}) =>
+  fetch(new URL(pathname, SSR_ORIGIN), { headers, redirect: "manual", signal: AbortSignal.timeout(60_000) });
+const origin = SSR_ORIGIN;
+const get = fetchLocal;
 
-async function main() {
-  const release = verifyReleaseData();
-  console.log(JSON.stringify({ release_data: release.summary }));
-  const catalogue = release.catalogue as CatalogueSnapshot;
-  const live = catalogue.records.filter((record) => record.status !== "excluded");
-  const firstOf = (kind: string) => live.find((record) => record.kind === kind)!;
+/** Starts the built standalone server on SSR_ORIGIN, waits for readiness, and stops it afterward. */
+export async function withBuiltServer<T>(run: (baseOrigin: string) => Promise<T>): Promise<T> {
   // The Dockerfile's heap cap, so the check renders under production memory limits.
   const server = spawn(process.execPath, [...SERVER_NODE_FLAGS, path.join(OUTPUT, ENTRYPOINT)], {
     stdio: ["ignore", "inherit", "inherit"], detached: process.platform !== "win32",
@@ -68,6 +67,19 @@ async function main() {
       if (Date.now() > deadline) throw new Error("Frontend server did not start");
       await sleep(250);
     }
+    return await run(origin);
+  } finally {
+    try { process.kill(-server.pid!, "SIGTERM"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
+  }
+}
+
+async function main() {
+  const release = verifyReleaseData();
+  console.log(JSON.stringify({ release_data: release.summary }));
+  const catalogue = release.catalogue as CatalogueSnapshot;
+  const live = catalogue.records.filter((record) => record.status !== "excluded");
+  const firstOf = (kind: string) => live.find((record) => record.kind === kind)!;
+  await withBuiltServer(async () => {
     await checkUseCaseIndexTime();
     await checkContracts(catalogue.release_id, firstOf);
     const sitemap = await readSitemap();
@@ -141,9 +153,7 @@ async function main() {
     verifyContributionExport(await html("/contribute/"), process.env.NEXT_PUBLIC_OMICS_CONTRIBUTIONS_ENABLED);
     assert.deepEqual(failures, [], "Rendered pages must meet their search and evidence contracts");
     console.log(`SSR checks passed: ${rendered} pages rendered (${full ? "full corpus" : "representative sample"}).`);
-  } finally {
-    try { process.kill(-server.pid!, "SIGTERM"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
-  }
+  });
 }
 
 /** Identity, cache opt-in, failure semantics, downloads, receipts and private routes. */
@@ -315,4 +325,6 @@ function checkSitemapInventory(catalogue: CatalogueSnapshot, urls: Set<string>) 
   assert.deepEqual([...expected].filter((url) => !urls.has(url)), [], "Missing sitemap URLs");
 }
 
-main().catch((error) => { console.error(error); process.exitCode = 1; });
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  main().catch((error) => { console.error(error); process.exitCode = 1; });
+}

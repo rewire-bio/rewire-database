@@ -118,6 +118,9 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
   pr-build:
+    permissions:
+      contents: read
+      pull-requests: write
     concurrency:
       group: database-pr-build-${{ github.ref }}
       cancel-in-progress: true
@@ -167,6 +170,24 @@ jobs:
         run: |
           npm run build
           npm run check:build
+      - name: Render pull request pages and compare with live
+        id: render-report
+        run: npm run render:report
+      - name: Upload render comparison report and HTML
+        if: ${{ !cancelled() && steps.render-report.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: render-report-${{ github.sha }}-${{ github.run_attempt }}
+          path: workbench/render-report
+          retention-days: 14
+          if-no-files-found: warn
+      - name: Post or update pull request render summary
+        if: ${{ steps.render-report.outcome == 'success' && github.event.pull_request.head.repo.full_name == github.repository }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: npx tsx scripts/render-report.ts --post-comment
 
   pr-api:
     concurrency:

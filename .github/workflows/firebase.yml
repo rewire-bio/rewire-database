@@ -486,6 +486,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      actions: read
     env:
       DEPLOYMENT_METRICS_FILE: workbench/publication-metrics.jsonl
       NODE_OPTIONS: --max-old-space-size=8192
@@ -498,9 +499,21 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      # The build is uploaded under the attempt that built it. When only this job is run again, the
+      # build job is not, so the newest upload of this run is the one to use, whatever its attempt.
+      - name: Find the checked publication of this run
+        id: publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --paginate \
+            --jq '[.artifacts[] | select(.expired | not) | select(.name | startswith("checked-publication-'"$GITHUB_SHA"'-"))] | sort_by(.created_at) | last | .name // empty')
+          if [ -z "$name" ]; then echo "::error::This run has no checked publication to deploy. Run all jobs again, not only this one."; exit 1; fi
+          echo "Using $name"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
-          name: checked-publication-${{ github.sha }}-${{ github.run_attempt }}
+          name: ${{ steps.publication.outputs.name }}
           path: workbench/checked-publication
       - name: Verify source and artifact before hydration
         run: node scripts/publication-artifact.mjs verify workbench/checked-publication

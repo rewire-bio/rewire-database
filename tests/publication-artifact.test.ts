@@ -44,6 +44,12 @@ describe('checked publication handoff', () => {
     await writeFile(path.join(stage, 'build/web/server.js'), 'tampered');
     await expect(verifyPublication(stage, commit)).rejects.toThrow('checksum');
   });
+  it('names the files that are missing from the payload or not in the inventory', async () => {
+    const root = await fixture(); await packPublication(root); const stage = path.join(root, 'workbench/publication');
+    await rm(path.join(stage, 'build/web/server.js'));
+    await writeFile(path.join(stage, 'build/web/stray.txt'), 'not packed');
+    await expect(verifyPublication(stage, commit)).rejects.toThrow(/missing from payload 1: build\/web\/server\.js; not in inventory 1: build\/web\/stray\.txt/);
+  });
   it('rejects unexpected files, path traversal and symlinks, in the build too', async () => {
     const root = await fixture(); await packPublication(root); const stage = path.join(root, 'workbench/publication');
     await symlink('/etc/passwd', path.join(stage, 'private'));

@@ -77,7 +77,15 @@ export async function verifyPublication(source, commit) {
     expected.add(file.path);
   }
   const actual = await files(source);
-  if (actual.length !== expected.size || actual.some(name => !expected.has(name))) throw Error('Publication inventory differs from payload');
+  // Name what differs: a bare "differs" cannot be acted on, and the log of a failed run is the only evidence.
+  const present = new Set(actual);
+  const missing = [...expected].filter(name => !present.has(name)).sort();
+  const extra = actual.filter(name => !expected.has(name)).sort();
+  if (missing.length || extra.length) {
+    const list = (label, names) => names.length ? `${label} ${names.length}: ${names.slice(0, 20).join(', ')}${names.length > 20 ? ', ...' : ''}` : '';
+    throw Error(['Publication inventory differs from payload', `inventory ${expected.size} files, payload ${actual.length}`,
+      list('missing from payload', missing), list('not in inventory', extra)].filter(Boolean).join('; '));
+  }
   for (const file of manifest.files) {
     const filename = path.join(source, file.path);
     if ((await lstat(filename)).size !== file.bytes || await hash(filename) !== file.sha256) throw Error('Publication payload checksum mismatch');

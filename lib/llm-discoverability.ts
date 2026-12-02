@@ -21,15 +21,15 @@ import {
   trpcPath,
 } from "./agent-connect";
 
-const ranked = (boards: readonly LeaderboardResult[]) => boards.filter((b) => b.protocol && b.rows.length);
+const ranked = (leaderboards: readonly LeaderboardResult[]) => leaderboards.filter((b) => b.protocol && b.rows.length);
 const resultUrl = (id: string) => `${SITE}/database/result/${encodeURIComponent(id)}/`;
 const cell = (text: string) => text.replace(/\|/g, "\\|").replace(/\s+/g, " ");
 
 /**
  * 1. Generates concise index conforming strictly to llmstxt.org specification.
  */
-export function generateLlmsTxt(releaseId: string, boards: readonly LeaderboardResult[] = []): string {
-  const leaderboards = ranked(boards);
+export function generateLlmsTxt(releaseId: string, allLeaderboards: readonly LeaderboardResult[] = []): string {
+  const leaderboards = ranked(allLeaderboards);
   return `# Biological model benchmark database
 
 > Reviewed published results for DNA, RNA, protein and cell models, with sources, review status and run recipes. Every figure links to the published source it was taken from. Each use case is ranked on one protocol at a time, never across protocols.
@@ -49,6 +49,7 @@ ${leaderboards.map((b) => `- [${b.use_case_title}](${SITE}${b.use_case_href}): $
 ## Developer & Autonomous Agent Hub
 - [Autonomous Agent Hub](${SITE}/agents.md): Machine-readable query schemas, operational constraint filters, and tRPC/MCP protocols for scientific agents.
 - [JSON API](${SITE}/agents/api/): keyless read-only JSON for models, benchmarks, use-case leaderboards, a model's results and contested findings. OpenAPI description: ${SITE}/api/v1/openapi.json
+- [Order across studies](${SITE}/agents/api/): \`GET ${SITE}/api/v1/use-cases/{slug}/order/\` returns a use case's board, ordering models from the head-to-head comparisons inside each study.
 - [Release Manifest](${SITE}/release-manifest.json): Pinned SQLite release verification, SHA-256 checksums, and dataset hashes.
 - [Knowledge Graph Manifest](${SITE}/agents/kg-manifest.json): RDF knowledge graph bundle with discrepancy verification queries.
 
@@ -107,7 +108,7 @@ ${discrepancyQueries.map((q) => `  - ${q.name}: ${q.params}. Returns ${q.returns
 /**
  * 2. Generates companion full knowledge base (/llms-full.txt) with complete ranking tables.
  */
-export function generateLlmsFullText(releaseId: string, boards: readonly LeaderboardResult[] = []): string {
+export function generateLlmsFullText(releaseId: string, leaderboards: readonly LeaderboardResult[] = []): string {
   let out = `# Rewire.bio Biological AI Benchmark Database: Full Knowledge Base
 
 > One ranking table per use case, built from the published results in this release. Each use case is ranked on one protocol (one benchmark and metric); values are never compared across protocols. Every value links to its result record.
@@ -119,27 +120,27 @@ Specification: https://llmstxt.org
 ---
 `;
 
-  for (const board of boards) {
-    out += `\n## Use Case: ${board.use_case_title}\n`;
-    out += `Page: ${SITE}${board.use_case_href}\n`;
-    if (!board.protocol || !board.rows.length) {
-      out += `\nNo ranking. ${board.empty_reason ?? ""}\n\n---\n`;
+  for (const leaderboard of leaderboards) {
+    out += `\n## Use Case: ${leaderboard.use_case_title}\n`;
+    out += `Page: ${SITE}${leaderboard.use_case_href}\n`;
+    if (!leaderboard.protocol || !leaderboard.rows.length) {
+      out += `\nNo ranking. ${leaderboard.empty_reason ?? ""}\n\n---\n`;
       continue;
     }
-    const protocol = board.protocol;
+    const protocol = leaderboard.protocol;
     out += `Protocol: ${protocolLabel(protocol)}${protocol.relevance === "proxy" ? " (judged a proxy for this use case)" : ""}\n`;
     out += `Metric: ${protocol.metric_label} (${protocol.direction === "higher" ? "higher is better" : "lower is better"})\n`;
-    out += board.baseline
-      ? `Baseline on this protocol: ${board.baseline.name} = ${board.baseline.display_value} (${resultUrl(board.baseline.source_record_id)})\n`
+    out += leaderboard.baseline
+      ? `Baseline on this protocol: ${leaderboard.baseline.name} = ${leaderboard.baseline.display_value} (${resultUrl(leaderboard.baseline.source_record_id)})\n`
       : `Baseline on this protocol: none scored\n`;
-    out += `\n| Rank | Model | ${protocol.metric_label} |${board.baseline ? " vs. baseline |" : ""} Review | Run receipt | Origin | Coverage | Open discrepancies | Source | Result record |\n`;
-    out += `| :--- | :--- | :---: |${board.baseline ? " :---: |" : ""} :--- | :--- | :--- | :---: | :---: | :--- | :--- |\n`;
-    for (const row of board.rows) {
+    out += `\n| Rank | Model | ${protocol.metric_label} |${leaderboard.baseline ? " vs. baseline |" : ""} Review | Run receipt | Origin | Coverage | Open discrepancies | Source | Result record |\n`;
+    out += `| :--- | :--- | :---: |${leaderboard.baseline ? " :---: |" : ""} :--- | :--- | :--- | :---: | :---: | :--- | :--- |\n`;
+    for (const row of leaderboard.rows) {
       const margin = row.margin_over_conventional === null ? "" : `${row.margin_over_conventional > 0 ? "+" : ""}${row.margin_over_conventional.toFixed(1)}%`;
-      out += `| ${row.rank} | ${cell(row.model_name + (row.model_detail ? ` (${row.model_detail})` : ""))}${row.is_baseline ? " [baseline]" : ""} | ${cell(row.display_value)} |${board.baseline ? ` ${margin} |` : ""} ${REVIEW_STATUS_LABELS[row.reviewed_status]} | ${row.receipt ? `${SITE}${row.receipt.href}` : "none"} | ${row.origin ?? "not recorded"} | ${row.coverage.evaluated}/${row.coverage.relevant} | ${row.open_findings.length} | ${cell(row.source?.name ?? "Not recorded")} | ${resultUrl(row.source_record_id)} |\n`;
+      out += `| ${row.rank} | ${cell(row.model_name + (row.model_detail ? ` (${row.model_detail})` : ""))}${row.is_baseline ? " [baseline]" : ""} | ${cell(row.display_value)} |${leaderboard.baseline ? ` ${margin} |` : ""} ${REVIEW_STATUS_LABELS[row.reviewed_status]} | ${row.receipt ? `${SITE}${row.receipt.href}` : "none"} | ${row.origin ?? "not recorded"} | ${row.coverage.evaluated}/${row.coverage.relevant} | ${row.open_findings.length} | ${cell(row.source?.name ?? "Not recorded")} | ${resultUrl(row.source_record_id)} |\n`;
     }
-    if (board.unranked.length)
-      out += `\nNot ranked (evaluated elsewhere in this use case, not on this protocol): ${board.unranked.map((m) => m.model_name).join(", ")}.\n`;
+    if (leaderboard.unranked.length)
+      out += `\nNot ranked (evaluated elsewhere in this use case, not on this protocol): ${leaderboard.unranked.map((m) => m.model_name).join(", ")}.\n`;
     out += `\n---\n`;
   }
 
@@ -161,8 +162,8 @@ ${Object.entries(ORIGIN_DESCRIPTIONS).map(([origin, description]) => `   - \`${o
 /**
  * 3. Generates autonomous scientific agent specifications (/agents.md).
  */
-export function generateAgentsMd(releaseId: string, boards: readonly LeaderboardResult[] = []): string {
-  const leaderboards = ranked(boards);
+export function generateAgentsMd(releaseId: string, allLeaderboards: readonly LeaderboardResult[] = []): string {
+  const leaderboards = ranked(allLeaderboards);
   return `# Rewire.bio Autonomous Scientific Agent Protocol Specification
 
 > Machine-readable query schemas, operational constraint filters, and tRPC/MCP protocols for autonomous bioinformatic agents.
@@ -258,6 +259,7 @@ All procedures are accessible via HTTP GET. Every procedure except \`catalogue.r
 - \`GET ${trpcPath("catalogue.list", { release_id: releaseId, kind: "model" })}\`: Lists biological models in catalogue.
 - \`GET ${trpcPath("catalogue.discrepancies", { release_id: releaseId, settled: "open" })}\`: Retrieves open discrepancies between studies.
 - \`GET /api/v1/\`: Keyless read-only JSON API. Lists its endpoints: models, benchmarks, use cases, the leaderboard for a use case, results for a model and contested findings. Every answer names its release, the data licence and a citation, and links each result's sources.
+- \`GET /api/v1/use-cases/{slug}/order/\`: A use case's board (the order across studies, from head-to-head comparisons inside each study) as JSON.
 - \`GET /api/v1/use-cases/<slug>/board/\`: A use case's leaderboard as JSON. Its field names are the API's own, described in the OpenAPI description; each row gives the value as the result record holds it (numeric_value, unit) beside the text the site prints.
 - \`GET /api/v1/openapi.json\`: OpenAPI 3.1 description of the JSON API. Docs: ${SITE}/agents/api/
 - \`GET /llms.txt\`: Concise index conforming to llmstxt.org.

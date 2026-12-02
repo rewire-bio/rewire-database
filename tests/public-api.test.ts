@@ -1,22 +1,34 @@
+import fs from "node:fs";
+import path from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import AgentsPage from "../app/agents/page";
 import ApiDocsPage from "../app/agents/api/page";
 import { generateAgentsMd, generateLlmsTxt } from "../lib/llm-discoverability";
 import lock from "../benchmark-data.lock.json";
 import * as route from "../app/api/v1/[[...path]]/route";
 import { buildCatalogue } from "../lib/catalogue-build";
 import { indexRecords, indexSource } from "../lib/catalogue-index";
+import { catalogueText } from "../lib/catalogue-text";
 import { DATA_LICENCE, releaseCitation } from "../lib/data-licence";
 import { API_BROWSER_CACHE } from "../cloudflare/page-cache.mjs";
-import { safeSourceUrl } from "../lib/omics";
+import { isProxied, isPublicApi } from "../cloudflare/routing.mjs";
+import { contestedResults } from "../lib/discrepancies";
+import { recordHref, safeSourceUrl } from "../lib/omics";
 import { telemetryFromRecord } from "../lib/operational-telemetry";
 import { API_BASE, API_CACHE_CONTROL, ENDPOINTS, ErrorShape, EXAMPLE_METRIC, NO_RULE, openApiDocument, responseSchema, resultItem, type Endpoint } from "../lib/public-api";
 import { allUseCaseLeaderboards, leaderboardForUseCase, rankingsForRecord, runReceiptSources } from "../lib/release-leaderboard";
-import { boardStats, boardStatsText } from "../lib/use-case-leaderboard";
+import * as useCaseBoards from "../lib/use-case-boards";
+import { COLLAPSE_THRESHOLD, collapseNotRanked } from "../lib/use-case-collapse";
+import { buildComparisons } from "../lib/use-case-comparisons";
+import { boardStats, boardStatsText, protocolLabel } from "../lib/use-case-leaderboard";
 import { reviewOf } from "../lib/use-case-ranking";
-import { buildUseCases } from "../lib/use-cases-build";
+import * as useCasesBuild from "../lib/use-cases-build";
+import { buildUseCases, fullUseCaseDetail } from "../lib/use-cases-build";
+import type { Board as ReleaseBoard } from "../lib/boards";
 import type { CatalogueRecord, ResultRow } from "../shared/omics/catalogue-query";
+import type { ResolvedMapping } from "../shared/omics/use-cases";
 
 // Against the pinned release. Ids, order and totals are compared with the functions the pages use.
 // Values (numbers, units, origins, statuses, links, findings) are compared with the raw records of
@@ -96,6 +108,7 @@ function addressOf(endpoint: Endpoint): string | null {
   const ids: Record<string, string | undefined> = {
     "/models/{id}/": rankedModel.id,
     "/models/{id}/results/": rankedModel.id,
+    "/use-cases/{slug}/order/": useCases[0]?.slug,
     "/use-cases/{slug}/board/": useCases[0]?.slug,
     "/contested/{id}/": findings.items[0]?.id,
   };
@@ -453,6 +466,7 @@ describe("JSON API: use cases and boards", () => {
         for (let i = 1; i < values.length; i++) expect(item.board.direction === "higher" ? values[i - 1] >= values[i] : values[i - 1] <= values[i], item.slug).toBe(true);
       }
       expect(item.board_url).toBe(`${SITE}${API_BASE}/use-cases/${item.slug}/board/`);
+      expect(item.order_url).toBe(`${SITE}${API_BASE}/use-cases/${item.slug}/order/`);
     }
   });
 
@@ -790,8 +804,363 @@ describe("JSON API: docs", () => {
 
   it("is linked from the plain-text agent guides", () => {
     expect(generateLlmsTxt(lock.release_id)).toContain(`[JSON API](${SITE}/agents/api/)`);
+    expect(generateLlmsTxt(lock.release_id)).toContain(`/api/v1/use-cases/{slug}/order/`);
     const agents = generateAgentsMd(lock.release_id);
     expect(agents).toContain("`GET /api/v1/`");
+    expect(agents).toContain("`GET /api/v1/use-cases/{slug}/order/`");
     expect(agents).toContain(`${SITE}/agents/api/`);
+    const agentsPageHtml = renderToStaticMarkup(createElement(AgentsPage));
+    expect(agentsPageHtml).toContain("/api/v1/use-cases/{slug}/order/");
+    const independentFrontendDoc = fs.readFileSync(path.resolve(__dirname, "../docs/independent-frontend.md"), "utf8");
+    expect(independentFrontendDoc).toContain("GET /api/v1/use-cases/{slug}/order/");
+  });
+});
+
+describe("JSON API: order across studies (boards)", () => {
+  const boardsBySlug = useCaseBoards.releaseBoards(lock.release_id)!;
+  const boardsFile = useCaseBoards.releaseBoardsFile(lock.release_id)!;
+
+  it("serves a use case's board with ranked rows, record URLs and study source links", async () => {
+    expect(boardsBySlug).not.toBeNull();
+    const withRows = [...boardsBySlug.values()].filter((b) => b.rows.length >= 2 && b.counts.not_a_model <= COLLAPSE_THRESHOLD);
+    expect(withRows.length).toBeGreaterThan(0);
+    for (const board of withRows.slice(0, 5)) {
+      const body = await read(`/use-cases/${board.use_case}/order/`);
+      const { data } = body;
+      expect(body.links.html).toBe(`${SITE}/use-cases/${board.use_case}/`);
+      expect(data.use_case_slug).toBe(board.use_case);
+      expect(data.use_case_title).toBe(board.title);
+      expect(data.use_case_url).toBe(`${SITE}/use-cases/${board.use_case}/`);
+      expect(data.board_url).toBe(`${SITE}${API_BASE}/use-cases/${board.use_case}/board/`);
+      expect(data.order_url).toBe(`${SITE}${API_BASE}/use-cases/${board.use_case}/order/`);
+      expect(data.ranked).toBe(true);
+      expect(data.method).toBe(board.method);
+      expect(data.summary).toBe(board.summary);
+      expect(data.counts).toEqual(board.counts);
+      expect(data.collapsed_not_ranked).toBeNull();
+      expect(data.rows).toHaveLength(board.rows.length);
+      for (const [index, r] of board.rows.entries()) {
+        const row = data.rows[index];
+        const found = query.record(r.model_id);
+        expect(row).toEqual({
+          model_id: r.model_id,
+          name: catalogueText(r.name),
+          url: found ? `${SITE}${recordHref(found)}` : null,
+          record_ids: r.record_ids,
+          positions: r.positions,
+          strength: r.strength,
+          interval: r.interval,
+          studies: r.studies,
+          opponents: r.opponents,
+          comparisons: r.comparisons,
+          basis: r.basis,
+        });
+        expect(row.url).not.toBeNull();
+      }
+      expect(data.not_ranked).toEqual(board.not_ranked.map((item) => {
+        const found = query.record(item.model_id);
+        return {
+          model_id: item.model_id,
+          name: catalogueText(item.name),
+          url: found ? `${SITE}${recordHref(found)}` : null,
+          reason: item.reason,
+          study_ids: item.study_ids,
+        };
+      }));
+      expect(Object.keys(data.studies).sort()).toEqual(Object.keys(board.studies).sort());
+      for (const [key, study] of Object.entries(board.studies)) {
+        expect(data.studies[key].source_ids).toEqual(study.source_ids);
+        expect(data.studies[key].dois).toEqual(study.dois);
+        expectSources(data.studies[key].sources, study.source_ids);
+      }
+    }
+  });
+
+  it("returns 200 with empty rows and the summary explaining why when a use case has no ranked rows", async () => {
+    const emptyBoards = [...boardsBySlug.values()].filter((b) => b.rows.length === 0);
+    expect(emptyBoards.length).toBeGreaterThan(0);
+    for (const board of emptyBoards.slice(0, 3)) {
+      const response = await get(`/use-cases/${board.use_case}/order/`);
+      expect(response.status).toBe(200);
+      const { data } = await response.json();
+      expect(data.ranked).toBe(false);
+      expect(data.rows).toEqual([]);
+      expect(data.counts.ranked).toBe(0);
+      expect(data.summary).toBe(board.summary);
+      expect(data.summary.length).toBeGreaterThan(0);
+      expect(data.method).toBe(board.method);
+      expect(data.not_ranked).toHaveLength(board.not_ranked.length);
+      for (const [key, study] of Object.entries(board.studies)) {
+        expectSources(data.studies[key].sources, study.source_ids);
+      }
+    }
+    // A release with no boards file also answers 200 with empty rows and a plain summary for a known use case.
+    vi.spyOn(useCaseBoards, "releaseBoards").mockReturnValue(null);
+    vi.spyOn(useCaseBoards, "releaseBoardsFile").mockReturnValue(null);
+    const fallback = await read(`/use-cases/${useCases[0].slug}/order/`);
+    expect(fallback.data.ranked).toBe(false);
+    expect(fallback.data.rows).toEqual([]);
+    expect(fallback.data.method).toBeNull();
+    expect(fallback.data.summary).toBe("This release does not include use-case boards.");
+  });
+
+  it("answers 404 in the standard error shape for an unknown use-case slug", async () => {
+    for (const slug of ["no-such-use-case", "UPPER", "a".repeat(300)]) {
+      const response = await get(`/use-cases/${slug}/order/`);
+      expect(response.status, slug).toBe(404);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      const body = await response.json();
+      expect(() => ErrorShape.parse(body)).not.toThrow();
+      expect(body.error.code).toBe("not_found");
+    }
+  });
+
+  it("collapses not-a-model entries over 100 into a count per test with the test URL, reusing collapseNotRanked", async () => {
+    const overThreshold = [...boardsBySlug.values()].filter((b) => b.counts.not_a_model > COLLAPSE_THRESHOLD);
+    expect(overThreshold.length).toBeGreaterThan(0);
+    for (const board of overThreshold) {
+      const comparisons = buildComparisons(fullUseCaseDetail(board.use_case)!.mappings);
+      const expectedCollapse = collapseNotRanked(board.not_ranked, { comparisons });
+      const { data } = await read(`/use-cases/${board.use_case}/order/`);
+      expect(data.not_ranked.map((item: { model_id: string }) => item.model_id)).toEqual(expectedCollapse.shown.map((item) => item.model_id));
+      expect(data.collapsed_not_ranked).toEqual({
+        reason: "not a model record",
+        count: expectedCollapse.notice!.count,
+        tests: expectedCollapse.tests!.map((test) => ({
+          id: test.id,
+          label: test.label,
+          url: `${SITE}${test.href}`,
+          count: test.count,
+        })),
+      });
+      expect(data.collapsed_not_ranked.count).toBeGreaterThan(COLLAPSE_THRESHOLD);
+      expect(data.not_ranked.length + data.collapsed_not_ranked.count).toBe(board.not_ranked.length);
+      for (const test of data.collapsed_not_ranked.tests) {
+        expect(raw(test.id).kind).toBe("protocol");
+        expect(test.url).toBe(`${SITE}/database/protocol/${test.id}/`);
+        expect(test.count).toBeGreaterThan(0);
+      }
+    }
+
+    // Synthetic check across two tests plus unlisted entries, verifying exact per-test counts and URLs.
+    const slug = useCases[0].slug;
+    const mkRecord = (id: string, kind: CatalogueRecord["kind"], name = id): CatalogueRecord =>
+      ({ id, kind, name, description: "", status: "source_checked", facets: {}, source_ids: [], links: [], attributes: {} });
+    const named = Array.from({ length: 5 }, (_, i) => ({ model_id: `named-${i}`, name: `Named ${i}`, reason: "one study" as const, study_ids: ["s1"] }));
+    const subA = Array.from({ length: 80 }, (_, i) => ({ model_id: `sub-a-${i}`, name: `Sub A ${i}`, reason: "not a model record" as const, study_ids: ["s1"] }));
+    const subB = Array.from({ length: 25 }, (_, i) => ({ model_id: `sub-b-${i}`, name: `Sub B ${i}`, reason: "not a model record" as const, study_ids: ["s1"] }));
+    const unlisted = Array.from({ length: 3 }, (_, i) => ({ model_id: `unlisted-${i}`, name: `Unlisted ${i}`, reason: "not a model record" as const, study_ids: ["s1"] }));
+    const syntheticBoard: ReleaseBoard = {
+      use_case: slug,
+      use_case_id: `use-case-${slug}`,
+      title: useCases[0].title,
+      release_id: lock.release_id,
+      released_at: query.release().released_at,
+      method: "Bradley-Terry fit.",
+      summary: "Synthetic summary.",
+      counts: { studies: 2, groups: 2, models: 115, ranked: 2, one_study: 5, not_a_model: 108, not_connected: 0, too_few: 0 },
+      rows: [
+        { model_id: models[0].id, record_ids: [models[0].id], name: models[0].name, positions: [1, 1], strength: 0.8, interval: [0.7, 0.9], studies: { s1: 2, s2: 2 }, opponents: 1, comparisons: 4, basis: "several studies" },
+        { model_id: models[1].id, record_ids: [models[1].id], name: models[1].name, positions: [2, 2], strength: 0.2, interval: [0.1, 0.3], studies: { s1: 2, s2: 2 }, opponents: 1, comparisons: 4, basis: "several studies" },
+      ],
+      not_ranked: [...subA, ...named, ...subB, ...unlisted],
+      studies: { s1: { source_ids: [], dois: [] }, s2: { source_ids: [], dois: [] } },
+    };
+    const mappingFor = (id: string, protId: string, title: string, items: { model_id: string; name: string }[]): ResolvedMapping => ({
+      id, use_case_id: `use-case-${slug}`, lifecycle: "active", revision: 1, reason: "Reviewed", protocol_id: protId, task_id: null,
+      evaluation_ids: [], endpoint: title, relevance: "direct", rationale: "", constraints: [], limitations: [], citations: [],
+      review: { method: "automated_source_review", actor: "test", reviewed_at: "2026-10-01T00:00:00Z", note: "" },
+      evidence_sha256: "a".repeat(64),
+      protocol: mkRecord(protId, "protocol", title), task: null, sources: [],
+      evaluations: items.map((item, idx) => ({
+        evaluation: mkRecord(`ev-${protId}-${idx}`, "evaluation"),
+        configurations: [mkRecord(item.model_id, "configuration", item.name)],
+        results_total: 1, results_next_cursor: null,
+        results: [{ result: { ...mkRecord(`res-${protId}-${idx}`, "result"), attributes: { metric: "score", printed_value: "0.5", numeric_value: 0.5, metric_direction: "higher" } } }],
+      })),
+    } as unknown as ResolvedMapping);
+    vi.spyOn(useCaseBoards, "releaseBoards").mockReturnValue(new Map([[slug, syntheticBoard]]));
+    vi.spyOn(useCasesBuild, "fullUseCaseDetail").mockReturnValue({
+      use_case: useCases[0],
+      mappings: [mappingFor("m-a", "prot-alpha", "Alpha Test", subA), mappingFor("m-b", "prot-beta", "Beta Test", subB)],
+      sources: [], records: {}, evaluations_total: 105, evaluations_next_cursor: null,
+      release_id: lock.release_id, input_sha256: "b".repeat(64),
+    });
+    const synthetic = await read(`/use-cases/${slug}/order/`);
+    expect(synthetic.data.not_ranked.map((x: { model_id: string }) => x.model_id)).toEqual([...named, ...unlisted].map((x) => x.model_id));
+    expect(synthetic.data.collapsed_not_ranked).toEqual({
+      reason: "not a model record",
+      count: 105,
+      tests: [
+        { id: "prot-alpha", label: "Alpha Test", url: `${SITE}/database/protocol/prot-alpha/`, count: 80 },
+        { id: "prot-beta", label: "Beta Test", url: `${SITE}/database/protocol/prot-beta/`, count: 25 },
+      ],
+    });
+  });
+
+  it("gives each model the use cases it is ordered on, with position range and ranked model count, leaving other fields unchanged", async () => {
+    const orderedModel = models.find((m) => useCaseBoards.boardsForRecord(lock.release_id, m.id).length > 0)!;
+    expect(orderedModel).toBeDefined();
+    const { data } = await read(`/models/${orderedModel.id}/`);
+    const expected = boardsFile.boards.flatMap((board) => {
+      const row = board.rows.find((r) => r.record_ids.includes(orderedModel.id));
+      return row ? [{
+        use_case_slug: board.use_case,
+        use_case_title: board.title,
+        use_case_url: `${SITE}/use-cases/${board.use_case}/`,
+        order_url: `${SITE}${API_BASE}/use-cases/${board.use_case}/order/`,
+        positions: row.positions,
+        ranked_models: board.rows.length,
+      }] : [];
+    });
+    expect(expected.length).toBeGreaterThan(0);
+    expect(data.boards).toEqual(expected);
+    for (const entry of data.boards) {
+      expect(entry.positions[0]).toBeGreaterThanOrEqual(1);
+      expect(entry.positions[0]).toBeLessThanOrEqual(entry.positions[1]);
+      expect(entry.positions[1]).toBeLessThanOrEqual(entry.ranked_models);
+    }
+    const order = await read(`/use-cases/${data.boards[0].use_case_slug}/order/`);
+    const matchingRow = order.data.rows.find((r: { record_ids: string[] }) => r.record_ids.includes(orderedModel.id));
+    expect(matchingRow.positions).toEqual(data.boards[0].positions);
+    expect(order.data.rows).toHaveLength(data.boards[0].ranked_models);
+
+    const unorderedModel = models.find((m) => useCaseBoards.boardsForRecord(lock.release_id, m.id).length === 0);
+    if (unorderedModel) expect((await read(`/models/${unorderedModel.id}/`)).data.boards).toEqual([]);
+  });
+
+  it("leaves /use-cases/{slug}/board/ byte-for-byte unchanged for two use cases and points its OpenAPI description to /order/", async () => {
+    const rankedLb = boards.find((b) => b.protocol && b.rows.length > 0)!;
+    const secondLb = boards.find((b) => !b.protocol || b.rows.length === 0) ?? boards.filter((b) => b.protocol && b.rows.length > 0)[1]!;
+    expect(rankedLb.use_case_slug).not.toBe(secondLb.use_case_slug);
+
+    const expectedLeaderboardJson = (lb: (typeof boards)[number]) => {
+      const ranked = !!lb.protocol && lb.rows.length > 0;
+      const stats = ranked ? boardStats(lb) : null;
+      const contests = contestedResults(lb.rows.filter((r) => r.open_findings.length).map((r) => r.source_record_id));
+      const { baseline } = lb;
+      const asNum = (v: unknown) => {
+        const n = typeof v === "number" ? v : typeof v === "string" && /^-?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(v.trim()) ? Number(v) : NaN;
+        return Number.isFinite(n) ? n : null;
+      };
+      const sourcesFor = (ids: readonly string[]) => [...new Set(ids)].flatMap((id) => {
+        const s = query.record(id);
+        return s ? [{
+          id: s.id, name: catalogueText(s.name), url: `${SITE}${recordHref(s)}`,
+          source_url: safeSourceUrl(s.attributes.url) ?? null,
+          doi: typeof s.attributes.doi === "string" && s.attributes.doi ? s.attributes.doi : null,
+        }] : [];
+      });
+      return JSON.stringify({
+        release: {
+          id: lock.release_id,
+          released_at: query.release().released_at,
+          repository: `https://github.com/${lock.repository}`,
+          revision: lock.revision,
+          manifest_url: `${SITE}/release-manifest.json`,
+        },
+        licence: DATA_LICENCE,
+        citation: releaseCitation(lock.release_id, SITE),
+        links: {
+          self: `${SITE}${API_BASE}/use-cases/${lb.use_case_slug}/board/`,
+          docs: `${SITE}/agents/api/`,
+          openapi: `${SITE}${API_BASE}/openapi.json`,
+          html: `${SITE}${lb.use_case_href}`,
+        },
+        data: {
+          use_case_slug: lb.use_case_slug,
+          use_case_title: lb.use_case_title,
+          use_case_url: `${SITE}${lb.use_case_href}`,
+          ranked,
+          protocol: lb.protocol && {
+            comparison_id: lb.protocol.comparison_id, title: lb.protocol.title, column_label: lb.protocol.column_label,
+            metric: lb.protocol.metric, metric_label: lb.protocol.metric_label, direction: lb.protocol.direction,
+            endpoint: lb.protocol.endpoint, relevance: lb.protocol.relevance,
+          },
+          protocol_label: lb.protocol ? protocolLabel(lb.protocol) : null,
+          baseline: baseline && {
+            name: baseline.name, configuration_id: baseline.model_id,
+            numeric_value: asNum(query.record(baseline.source_record_id)?.attributes.numeric_value),
+            unit: rawText(query.record(baseline.source_record_id)?.attributes.unit),
+            display_value: baseline.display_value,
+            result_id: baseline.source_record_id,
+            result_url: `${SITE}/database/result/${baseline.source_record_id}/`,
+          },
+          stats: stats ? { ...stats, text: boardStatsText(stats) } : null,
+          rows: lb.rows.map((r) => {
+            const result = query.record(r.source_record_id);
+            const listing = new Map((contests[r.source_record_id] ?? []).map(({ discrepancy }) => [discrepancy.id, discrepancy.listing]));
+            return {
+              rank: r.rank,
+              configuration_id: r.model_id,
+              name: r.model_name,
+              detail: r.model_detail,
+              url: `${SITE}${r.model_href}`,
+              parent_id: r.parent_id,
+              metric_label: r.primary_metric_name,
+              numeric_value: asNum(result?.attributes.numeric_value),
+              unit: rawText(result?.attributes.unit),
+              display_value: r.display_value,
+              margin_over_baseline_percent: r.margin_over_conventional,
+              telemetry: {
+                inference_latency_ms: r.telemetry.inference_latency_ms,
+                throughput_items_per_sec: r.telemetry.throughput_items_per_sec,
+                min_vram_gb: r.telemetry.min_vram_gb,
+                estimated_cost_per_1k_evals_usd: r.telemetry.estimated_cost_per_1k_evals_usd,
+                parameters: r.telemetry.parameters,
+                context_window: r.telemetry.context_window,
+                license: r.telemetry.license,
+                license_scope: r.telemetry.license_scope,
+                access: r.telemetry.access,
+                open_weights: r.telemetry.open_weights,
+              },
+              pareto_optimal: r.pareto_optimal,
+              review_status: r.reviewed_status === "author_reported" && result?.status === "superseded" ? "superseded" : r.reviewed_status,
+              receipt: r.receipt ? { id: r.receipt.id, name: catalogueText(r.receipt.name), url: `${SITE}${r.receipt.href}` } : null,
+              origin: r.origin,
+              independent: r.independent,
+              result_id: r.source_record_id,
+              result_url: `${SITE}/database/result/${r.source_record_id}/`,
+              evaluation_id: r.evaluation_id,
+              evaluation_url: r.evaluation_id ? `${SITE}/database/evaluation/${r.evaluation_id}/` : null,
+              coverage: { evaluated: r.coverage.evaluated, relevant: r.coverage.relevant },
+              open_findings: r.open_findings.map((f) => ({
+                id: f.id, label: f.label, listing: listing.get(f.id) ?? "public",
+                url: `${SITE}/contested/${f.id}/`, api_url: `${SITE}${API_BASE}/contested/${f.id}/`,
+              })),
+              is_baseline: r.is_baseline,
+              method_types: [...r.method_types],
+              sources: sourcesFor(r.source_ids),
+            };
+          }),
+          unranked: lb.unranked.map((m) => ({
+            id: m.model_id, name: m.model_name, url: `${SITE}${m.model_href}`,
+            coverage: { evaluated: m.coverage.evaluated, relevant: m.coverage.relevant },
+          })),
+          empty_reason: lb.empty_reason,
+        },
+      });
+    };
+
+    for (const lb of [rankedLb, secondLb]) {
+      const leaderboardPath = `/use-cases/${lb.use_case_slug}/board/`;
+      const bytes = await (await get(leaderboardPath)).text();
+      expect(bytes, lb.use_case_slug).toBe(expectedLeaderboardJson(lb));
+      expect(bytes).not.toContain("order_url");
+      vi.spyOn(useCaseBoards, "releaseBoards").mockReturnValue(null);
+      expect(await (await get(leaderboardPath)).text(), lb.use_case_slug).toBe(bytes);
+      vi.restoreAllMocks();
+    }
+
+    const leaderboardSpec = (openApiDocument() as any).paths["/use-cases/{slug}/board/"].get;
+    expect(leaderboardSpec.summary.toLowerCase()).toContain("single-test leaderboard");
+    expect(leaderboardSpec.description).toContain("one test and one metric");
+    expect(leaderboardSpec.description).toContain("/api/v1/use-cases/{slug}/order/");
+  });
+
+  it("routes the new /order/ path to the frontend in Cloudflare", () => {
+    const pathname = `${API_BASE}/use-cases/${useCases[0].slug}/order/`;
+    expect(isPublicApi(pathname)).toBe(true);
+    expect(isProxied(pathname)).toBe(false);
   });
 });

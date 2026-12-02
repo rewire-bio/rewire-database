@@ -2,8 +2,8 @@
  * The keyless, read-only JSON API under /api/v1. Server only: it reads the pinned release.
  *
  * Every answer is something a page of this site already shows, read through the same functions:
- * the model and benchmark indexes, a use case's leaderboard, a model's result table and the
- * contested findings. Nothing is selected, scored or combined here. One table (ENDPOINTS) drives
+ * the model and benchmark indexes, a use case's board and leaderboard, a model's result table and
+ * the contested findings. Nothing is selected, scored or combined here. One table (ENDPOINTS) drives
  * the handler, the OpenAPI description and the docs page, so the three cannot disagree.
  *
  * No state: no keys, sessions, counters or writes. Rate limiting is Cloudflare's.
@@ -13,6 +13,7 @@ import { z } from "zod";
 import { paginate, type CatalogueRecord, type ResultRow } from "../shared/omics/catalogue-query";
 import { listings, severities, type Discrepancy, type DiscrepancySummary } from "../shared/omics/discrepancies";
 import { SITE } from "./agent-connect";
+import { BASES, NOT_RANKED_REASONS, type Board as UseCaseBoard } from "./boards";
 import { buildCatalogue } from "./catalogue-build";
 import { indexRecords, indexSource, indexSummary, type IndexKind } from "./catalogue-index";
 import { catalogueText } from "./catalogue-text";
@@ -24,9 +25,12 @@ import { datasetEntities, evaluationEntities, testedEntities } from "./omics-bro
 import { telemetryFromRecord, type OperationalTelemetry } from "./operational-telemetry";
 import { leaderboardForUseCase, rankingsForRecord, runReceiptSources } from "./release-leaderboard";
 import { isIndependentOrigin, ORIGIN_LABELS } from "./result-origin";
+import { boardsForRecord, releaseBoards, releaseBoardsFile } from "./use-case-boards";
+import { COLLAPSE_THRESHOLD, collapseNotRanked } from "./use-case-collapse";
+import { buildComparisons } from "./use-case-comparisons";
 import { boardStats, boardStatsText, protocolLabel, type BiologicalModelRankingRow, type LeaderboardResult, type ReviewStatus } from "./use-case-leaderboard";
 import { reviewOf } from "./use-case-ranking";
-import { buildUseCases } from "./use-cases-build";
+import { buildUseCases, fullUseCaseDetail } from "./use-cases-build";
 
 export const API_BASE = "/api/v1";
 export const API_DOCS_PATH = "/agents/api/";
@@ -158,6 +162,16 @@ const ModelRanking = z.strictObject({
   review_status: ReviewStatus, receipt: Receipt,
 });
 
+const Positions = z.tuple([z.number().int(), z.number().int()]).describe(
+  "Best and worst 1-based position the comparisons support; equal when the position is settled.",
+);
+
+const ModelBoard = z.strictObject({
+  use_case_slug: z.string(), use_case_title: z.string(), use_case_url: z.string(), order_url: z.string(),
+  positions: Positions,
+  ranked_models: z.number().int().describe("Number of models ordered on this board."),
+});
+
 const ModelDetail = z.strictObject({
   id: z.string(), name: z.string(), description: z.string(), record_status: RecordStatus, facets: Facets,
   url: z.string(), results_url: z.string(),
@@ -165,8 +179,11 @@ const ModelDetail = z.strictObject({
     .describe("Set when the release records this id as an earlier id of another model. /models/ lists that model, not this one."),
   telemetry: Telemetry,
   sources: z.array(SourceLink).describe("The sources the model record cites."),
+  boards: z.array(ModelBoard).describe(
+    "Each use-case board (order across studies) that orders this model, with its position range and the number of ranked models there.",
+  ),
   rankings: z.array(ModelRanking).describe(
-    "The model's best-ranked configuration on each use-case leaderboard it appears on. Each rank holds for one protocol only. Ranks are never combined into one score.",
+    "The model's best-ranked configuration on each single-test use-case leaderboard it appears on. Each rank holds for one protocol only. Ranks are never combined into one score.",
   ),
   open_findings: z.array(FindingLink).describe("Unsettled findings in which studies disagree about this model."),
 });
@@ -208,15 +225,15 @@ const RankingProtocol = z.strictObject({
 const Coverage = z.strictObject({ evaluated: z.number().int(), relevant: z.number().int() })
   .describe("How many of the use case's comparisons score the tool, out of all of them.");
 
-const BoardRow = z.strictObject({
+const LeaderboardRow = z.strictObject({
   rank: z.number().int().nullable().describe("Competition rank within the protocol (1, 2, 2, 4)."),
-  configuration_id: z.string().describe("The configuration the value belongs to; unique within a board."),
+  configuration_id: z.string().describe("The configuration the value belongs to; unique within a leaderboard."),
   name: z.string(), detail: nullableString.describe("What tells rows with the same name apart."),
   url: z.string().describe("The page of the model, method or pipeline the configuration belongs to, or of the configuration itself."),
   parent_id: nullableString.describe("The model, method or pipeline the configuration belongs to."),
   metric_label: z.string(),
   ...rankedValue,
-  margin_over_baseline_percent: z.number().nullable().describe("Percent better than board.baseline, counted in the metric's direction; null when the board has no single baseline, and on the baseline's own row."),
+  margin_over_baseline_percent: z.number().nullable().describe("Percent better than baseline, counted in the metric's direction; null when the leaderboard has no single baseline, and on the baseline's own row."),
   telemetry: Telemetry,
   pareto_optimal: z.boolean().describe("True when no other row with a recorded latency is both better on the metric and faster. Always false while no latency is recorded."),
   review_status: ReviewStatus, receipt: Receipt,
@@ -230,7 +247,7 @@ const BoardRow = z.strictObject({
   sources: z.array(SourceLink).describe("Every source the ranked result cites."),
 });
 
-const Board = z.strictObject({
+const Leaderboard = z.strictObject({
   use_case_slug: z.string(), use_case_title: z.string(), use_case_url: z.string(),
   ranked: z.boolean().describe("False when the release ranks nothing for this use case; empty_reason says why."),
   protocol: RankingProtocol.nullable().describe("The one comparison and column the use case is ranked on. Ranks never mix protocols."),
@@ -243,21 +260,82 @@ const Board = z.strictObject({
     independent: z.number().int(), foundation_models: z.number().int(),
     other_origins: z.array(z.strictObject({ origin: nullableString, rows: z.number().int() })),
     top_origin: nullableString.optional(),
-    text: z.string().describe("The same counts as the sentence the site prints under the board."),
+    text: z.string().describe("The same counts as the sentence the site prints under the leaderboard."),
   }).nullable(),
-  rows: z.array(BoardRow),
+  rows: z.array(LeaderboardRow),
   unranked: z.array(z.strictObject({ id: z.string(), name: z.string(), url: z.string(), coverage: Coverage }))
     .describe("Tools evaluated elsewhere in the use case but not on this protocol: listed, not ranked."),
   empty_reason: nullableString,
 });
 
+const BoardCounts = z.strictObject({
+  studies: z.number().int(), groups: z.number().int(), models: z.number().int(), ranked: z.number().int(),
+  one_study: z.number().int(), not_a_model: z.number().int(), not_connected: z.number().int(), too_few: z.number().int(),
+});
+
+const BoardRow = z.strictObject({
+  model_id: z.string(),
+  name: z.string(),
+  url: nullableString.describe("The record's page on this site, when model_id is a record in the release."),
+  record_ids: z.array(z.string()).describe("Every record merged into this row; model_id is the primary record among them."),
+  positions: Positions,
+  strength: z.number().describe("Chance of beating an average model on the board, from 0 to 1."),
+  interval: z.tuple([z.number(), z.number()]).describe("Lowest and highest strength across the refits with any one study left out."),
+  studies: z.record(z.string(), z.number().int()).describe("Study key (in studies) to the number of comparisons this model took part in there."),
+  opponents: z.number().int(),
+  comparisons: z.number().int(),
+  basis: z.enum(BASES).describe("mostly one study when one study gives 80 percent or more of this model's comparisons; otherwise several studies."),
+});
+
+const BoardNotRanked = z.strictObject({
+  model_id: z.string(),
+  name: z.string(),
+  url: nullableString.describe("The record's page on this site, when model_id is a record in the release."),
+  reason: z.enum(NOT_RANKED_REASONS).describe("Why the entry is not ordered on this board."),
+  study_ids: z.array(z.string()),
+});
+
+const CollapsedNotRanked = z.strictObject({
+  reason: z.literal("not a model record"),
+  count: z.number().int().describe("Number of not-a-model entries omitted from not_ranked."),
+  tests: z.array(z.strictObject({
+    id: z.string().describe("Protocol record id of the test."),
+    label: z.string().describe("Title of the test comparison on the use-case page."),
+    url: z.string().describe("The test's page on this site."),
+    count: z.number().int().describe("Omitted not-a-model entries listed on this test."),
+  })).describe("Count per test that lists the omitted entries, most entries first."),
+}).nullable().describe(
+  `Set when more than ${COLLAPSE_THRESHOLD} not-ranked entries have reason "not a model record" and appear on a linked test; null otherwise.`,
+);
+
+const BoardStudy = z.strictObject({
+  source_ids: z.array(z.string()),
+  dois: z.array(z.string()),
+  sources: z.array(SourceLink).describe("The source records in the release for source_ids, each with its page on this site."),
+});
+
+const Board = z.strictObject({
+  use_case_slug: z.string(), use_case_title: z.string(), use_case_url: z.string(),
+  board_url: z.string(), order_url: z.string(),
+  ranked: z.boolean().describe("True when the board orders at least two models; when false, rows is empty and summary says why."),
+  method: nullableString.describe("How the order across studies is computed; null only when the release carries no boards file."),
+  summary: z.string(),
+  counts: BoardCounts,
+  rows: z.array(BoardRow),
+  not_ranked: z.array(BoardNotRanked).describe(
+    `Entries compared in the use case that are not ordered on the board. When more than ${COLLAPSE_THRESHOLD} entries with reason "not a model record" appear on linked tests, those entries are omitted here and counted per test in collapsed_not_ranked.`,
+  ),
+  collapsed_not_ranked: CollapsedNotRanked,
+  studies: z.record(z.string(), BoardStudy).describe("Each study cited by rows or not_ranked: its source record ids, DOIs and source links."),
+});
+
 const UseCaseSummary = z.strictObject({
   slug: z.string(), title: z.string(), question: z.string(), area: z.string(), contexts: z.array(z.string()),
-  url: z.string(), board_url: z.string(),
+  url: z.string(), board_url: z.string(), order_url: z.string(),
   board: z.strictObject({
     ranked: z.boolean(), protocol_label: nullableString, relevance: Relevance.nullable(),
     metric_label: nullableString, direction: Direction.nullable(), rows: z.number().int(),
-  }),
+  }).describe("Summary of the single-test leaderboard at board_url. For the order across studies, read order_url."),
 });
 
 const Rule = nullableString.describe("The rule that found the finding; null for a resolved finding, whose rule the release does not record.");
@@ -514,8 +592,8 @@ export function resultItem(row: ResultRow, record: Lookup, receipts: ReadonlySet
 
 type Contests = ReturnType<typeof contestedResults>;
 
-/** One row of the page's leaderboard, field by field, with the value read again from its result record. */
-function boardRow(row: BiologicalModelRankingRow, record: Lookup, contests: Contests): z.infer<typeof BoardRow> {
+/** One row of the page's single-test leaderboard, field by field, with the value read again from its result record. */
+function leaderboardRow(row: BiologicalModelRankingRow, record: Lookup, contests: Contests): z.infer<typeof LeaderboardRow> {
   const result = record(row.source_record_id);
   // The row names its open findings; the listing of each is read from the same findings of the same result.
   const listing = new Map((contests[row.source_record_id] ?? []).map(({ discrepancy }) => [discrepancy.id, discrepancy.listing]));
@@ -547,32 +625,115 @@ function boardRow(row: BiologicalModelRankingRow, record: Lookup, contests: Cont
   };
 }
 
-function boardData(board: LeaderboardResult): z.infer<typeof Board> {
+function leaderboardData(leaderboard: LeaderboardResult): z.infer<typeof Leaderboard> {
   const record = lookup();
-  const ranked = !!board.protocol && board.rows.length > 0;
-  const stats = ranked ? boardStats(board) : null;
-  const contests = contestedResults(board.rows.filter((row) => row.open_findings.length).map((row) => row.source_record_id));
-  const { baseline } = board;
+  const ranked = !!leaderboard.protocol && leaderboard.rows.length > 0;
+  const stats = ranked ? boardStats(leaderboard) : null;
+  const contests = contestedResults(leaderboard.rows.filter((row) => row.open_findings.length).map((row) => row.source_record_id));
+  const { baseline } = leaderboard;
   return {
-    use_case_slug: board.use_case_slug,
-    use_case_title: board.use_case_title,
-    use_case_url: site(board.use_case_href),
+    use_case_slug: leaderboard.use_case_slug,
+    use_case_title: leaderboard.use_case_title,
+    use_case_url: site(leaderboard.use_case_href),
     ranked,
-    protocol: board.protocol && {
-      comparison_id: board.protocol.comparison_id, title: board.protocol.title, column_label: board.protocol.column_label,
-      metric: board.protocol.metric, metric_label: board.protocol.metric_label, direction: board.protocol.direction,
-      endpoint: board.protocol.endpoint, relevance: board.protocol.relevance,
+    protocol: leaderboard.protocol && {
+      comparison_id: leaderboard.protocol.comparison_id, title: leaderboard.protocol.title, column_label: leaderboard.protocol.column_label,
+      metric: leaderboard.protocol.metric, metric_label: leaderboard.protocol.metric_label, direction: leaderboard.protocol.direction,
+      endpoint: leaderboard.protocol.endpoint, relevance: leaderboard.protocol.relevance,
     },
-    protocol_label: board.protocol ? protocolLabel(board.protocol) : null,
+    protocol_label: leaderboard.protocol ? protocolLabel(leaderboard.protocol) : null,
     baseline: baseline && {
       name: baseline.name, configuration_id: baseline.model_id,
       ...rankedValueOf(record(baseline.source_record_id), baseline.display_value),
       result_id: baseline.source_record_id, result_url: resultUrl(baseline.source_record_id),
     },
     stats: stats ? { ...stats, text: boardStatsText(stats) } : null,
-    rows: board.rows.map((row) => boardRow(row, record, contests)),
-    unranked: board.unranked.map((m) => ({ id: m.model_id, name: m.model_name, url: site(m.model_href), coverage: { evaluated: m.coverage.evaluated, relevant: m.coverage.relevant } })),
-    empty_reason: board.empty_reason,
+    rows: leaderboard.rows.map((row) => leaderboardRow(row, record, contests)),
+    unranked: leaderboard.unranked.map((m) => ({ id: m.model_id, name: m.model_name, url: site(m.model_href), coverage: { evaluated: m.coverage.evaluated, relevant: m.coverage.relevant } })),
+    empty_reason: leaderboard.empty_reason,
+  };
+}
+
+function orderData(entry: { slug: string; title: string }, board: UseCaseBoard | undefined, releaseId: string): z.infer<typeof Board> {
+  const find = lookup();
+  const base = {
+    use_case_slug: entry.slug,
+    use_case_title: board?.title ?? entry.title,
+    use_case_url: site(`/use-cases/${entry.slug}/`),
+    board_url: api(`/use-cases/${entry.slug}/board/`),
+    order_url: api(`/use-cases/${entry.slug}/order/`),
+  };
+  if (!board) {
+    const file = releaseBoardsFile(releaseId);
+    return {
+      ...base,
+      ranked: false,
+      method: file?.method ?? null,
+      summary: file ? "No order across studies is recorded for this use case in this release." : "This release does not include use-case boards.",
+      counts: { studies: 0, groups: 0, models: 0, ranked: 0, one_study: 0, not_a_model: 0, not_connected: 0, too_few: 0 },
+      rows: [],
+      not_ranked: [],
+      collapsed_not_ranked: null,
+      studies: {},
+    };
+  }
+  const notModelCount = board.not_ranked.filter((item) => item.reason === "not a model record").length;
+  const comparisons = notModelCount > COLLAPSE_THRESHOLD
+    ? buildComparisons(fullUseCaseDetail(entry.slug)?.mappings ?? [])
+    : [];
+  const collapsed = collapseNotRanked(board.not_ranked, { comparisons });
+  return {
+    ...base,
+    ranked: board.rows.length >= 2,
+    method: board.method,
+    summary: board.summary,
+    counts: { ...board.counts },
+    rows: board.rows.map((row) => {
+      const found = find(row.model_id);
+      return {
+        model_id: row.model_id,
+        name: catalogueText(row.name),
+        url: found ? site(recordHref(found)) : null,
+        record_ids: [...row.record_ids],
+        positions: [row.positions[0], row.positions[1]],
+        strength: row.strength,
+        interval: [row.interval[0], row.interval[1]],
+        studies: { ...row.studies },
+        opponents: row.opponents,
+        comparisons: row.comparisons,
+        basis: row.basis,
+      };
+    }),
+    not_ranked: collapsed.shown.map((item) => {
+      const found = find(item.model_id);
+      return {
+        model_id: item.model_id,
+        name: catalogueText(item.name),
+        url: found ? site(recordHref(found)) : null,
+        reason: item.reason,
+        study_ids: [...item.study_ids],
+      };
+    }),
+    collapsed_not_ranked: collapsed.notice && collapsed.tests ? {
+      reason: "not a model record",
+      count: collapsed.notice.count,
+      tests: collapsed.tests.map((test) => ({
+        id: test.id,
+        label: test.label,
+        url: site(test.href),
+        count: test.count,
+      })),
+    } : null,
+    studies: Object.fromEntries(
+      Object.entries(board.studies).map(([key, study]) => [
+        key,
+        {
+          source_ids: [...study.source_ids],
+          dois: [...study.dois],
+          sources: sourceLinks(study.source_ids, find),
+        },
+      ]),
+    ),
   };
 }
 
@@ -664,11 +825,12 @@ export const ENDPOINTS: Endpoint[] = [
   {
     path: "/models/{id}/", id: "getModel", example: null,
     summary: "One model",
-    description: "A model record with the sources it cites, its recorded hardware and access facts, its rank on each use-case leaderboard it appears on, and the unsettled findings about it. An earlier id of a model also answers here and names the model in alias_of.",
+    description: "A model record with the sources it cites, its recorded hardware and access facts, its position range on each use-case board it is ordered on, its rank on each single-test use-case leaderboard it appears on, and the unsettled findings about it. An earlier id of a model also answers here and names the model in alias_of.",
     pathParams: { id: "Model record id, as listed by /models/." },
     data: ModelDetail,
     run: ({ id }) => {
       const record = model(id);
+      const { catalogue } = buildCatalogue();
       const find = lookup();
       const alias = aliasTarget(record);
       return {
@@ -684,17 +846,25 @@ export const ENDPOINTS: Endpoint[] = [
           alias_of: alias ? { id: alias.id, name: catalogueText(alias.name), url: site(recordHref(alias)), api_url: api(`/models/${alias.id}/`) } : null,
           telemetry: telemetry(telemetryFromRecord(record)),
           sources: sourceLinks(record.source_ids, find),
-          rankings: rankingsForRecord(record.id).map(({ board, row }) => ({
-            use_case_slug: board.use_case_slug,
-            use_case_title: board.use_case_title,
-            use_case_url: site(board.use_case_href),
-            board_url: api(`/use-cases/${board.use_case_slug}/board/`),
-            protocol: protocolLabel(board.protocol!),
-            relevance: board.protocol!.relevance,
-            metric_label: board.protocol!.metric_label,
-            direction: board.protocol!.direction,
+          boards: boardsForRecord(catalogue.release_id, record.id).map(({ board, row }) => ({
+            use_case_slug: board.use_case,
+            use_case_title: board.title,
+            use_case_url: site(`/use-cases/${board.use_case}/`),
+            order_url: api(`/use-cases/${board.use_case}/order/`),
+            positions: [row.positions[0], row.positions[1]] as [number, number],
+            ranked_models: board.rows.length,
+          })),
+          rankings: rankingsForRecord(record.id).map(({ board: leaderboard, row }) => ({
+            use_case_slug: leaderboard.use_case_slug,
+            use_case_title: leaderboard.use_case_title,
+            use_case_url: site(leaderboard.use_case_href),
+            board_url: api(`/use-cases/${leaderboard.use_case_slug}/board/`),
+            protocol: protocolLabel(leaderboard.protocol!),
+            relevance: leaderboard.protocol!.relevance,
+            metric_label: leaderboard.protocol!.metric_label,
+            direction: leaderboard.protocol!.direction,
             rank: row.rank,
-            ranked_rows: board.rows.length,
+            ranked_rows: leaderboard.rows.length,
             ...rankedValueOf(find(row.source_record_id), row.display_value),
             configuration_id: row.model_id,
             result_id: row.source_record_id,
@@ -768,26 +938,27 @@ export const ENDPOINTS: Endpoint[] = [
   {
     path: "/use-cases/", id: "listUseCases", example: "/use-cases/",
     summary: "List use cases",
-    description: "Every use case in the release, with the protocol its leaderboard is ranked on, if any.",
+    description: "Every use case in the release, with links to its board (order across studies) and its single-test leaderboard.",
     data: z.array(UseCaseSummary),
     run: () => {
       const entries = buildUseCases().entries ?? [];
       return {
         html: "/use-cases/",
         data: typed(z.array(UseCaseSummary), entries.map((entry) => {
-          const board = leaderboardForUseCase(entry.slug);
-          const protocol = board?.rows.length ? board.protocol : null;
+          const leaderboard = leaderboardForUseCase(entry.slug);
+          const protocol = leaderboard?.rows.length ? leaderboard.protocol : null;
           return {
             slug: entry.slug, title: entry.title, question: entry.question, area: entry.area, contexts: [...entry.contexts],
             url: site(`/use-cases/${entry.slug}/`),
             board_url: api(`/use-cases/${entry.slug}/board/`),
+            order_url: api(`/use-cases/${entry.slug}/order/`),
             board: {
               ranked: !!protocol,
               protocol_label: protocol ? protocolLabel(protocol) : null,
               relevance: protocol?.relevance ?? null,
               metric_label: protocol?.metric_label ?? null,
               direction: protocol?.direction ?? null,
-              rows: protocol ? board!.rows.length : 0,
+              rows: protocol ? leaderboard!.rows.length : 0,
             },
           };
         })),
@@ -795,15 +966,31 @@ export const ENDPOINTS: Endpoint[] = [
     },
   },
   {
-    path: "/use-cases/{slug}/board/", id: "getUseCaseBoard", example: null,
-    summary: "The leaderboard for a use case",
-    description: "The ranking the use case's page shows: one protocol, one metric, never a composite. protocol.relevance says whether the protocol is directly relevant or a proxy. When nothing is ranked, ranked is false and empty_reason says why.",
+    path: "/use-cases/{slug}/order/", id: "getUseCaseOrder", example: null,
+    summary: "Order across studies for a use case",
+    description: "The use case's board: orders models from the head-to-head comparisons inside each study, with no score on any single benchmark metric. When fewer than two models are compared in two or more studies, ranked is false, rows is empty and summary says why.",
     pathParams: { slug: "Use-case slug, as listed by /use-cases/." },
     data: Board,
     run: ({ slug }) => {
-      const board = RECORD_ID.test(slug) ? leaderboardForUseCase(slug) : null;
-      if (!board) throw new ApiError(404, "not_found", `No use case ${slug} in this release. List the use cases at ${api("/use-cases/")}.`);
-      return { html: board.use_case_href, data: boardData(board) };
+      const entry = RECORD_ID.test(slug) ? (buildUseCases().entries ?? []).find((e) => e.slug === slug) : undefined;
+      if (!entry) throw new ApiError(404, "not_found", `No use case ${slug} in this release. List the use cases at ${api("/use-cases/")}.`);
+      const { catalogue } = buildCatalogue();
+      return {
+        html: `/use-cases/${entry.slug}/`,
+        data: typed(Board, orderData(entry, releaseBoards(catalogue.release_id)?.get(entry.slug), catalogue.release_id)),
+      };
+    },
+  },
+  {
+    path: "/use-cases/{slug}/board/", id: "getUseCaseBoard", example: null,
+    summary: "Single-test leaderboard for a use case",
+    description: "Ranks tools on one test and one metric for the use case, never across tests. protocol.relevance says whether the test is directly relevant or a proxy; when nothing is ranked, ranked is false and empty_reason says why. For the order across studies (the use case's board), see /api/v1/use-cases/{slug}/order/.",
+    pathParams: { slug: "Use-case slug, as listed by /use-cases/." },
+    data: Leaderboard,
+    run: ({ slug }) => {
+      const leaderboard = RECORD_ID.test(slug) ? leaderboardForUseCase(slug) : null;
+      if (!leaderboard) throw new ApiError(404, "not_found", `No use case ${slug} in this release. List the use cases at ${api("/use-cases/")}.`);
+      return { html: leaderboard.use_case_href, data: leaderboardData(leaderboard) };
     },
   },
   {
@@ -1058,7 +1245,7 @@ export function openApiDocument() {
       summary: "Keyless, read-only JSON over the release the site serves.",
       description: [
         "Every answer is read from one pinned data release and names it in release.id. A new release replaces the old one at the same addresses; pass release_id to refuse an answer from any other release. Ranks, labels and counts are worked out by the site from the release, so they can also change with the site version, which the X-Rewire-Frontend response header names.",
-        "Models are ranked per use case, on one protocol and one metric at a time. There is no composite score. A proxy protocol is labelled in protocol.relevance.",
+        "Each use case has two views: a board (/use-cases/{slug}/order/) that orders models from the head-to-head comparisons inside each study, and a leaderboard (/use-cases/{slug}/board/) that ranks tools on one test and one metric at a time, with a proxy test labelled in protocol.relevance. Neither builds a composite score across tests.",
         "A result is reproduced only when it cites a run receipt in the release. source_checked means the value was checked against the source it cites, not that it was rerun.",
         `Data licence: ${DATA_LICENCE.statement} Each answer repeats the position in its licence field. licence.spdx_id is null because no single licence covers an answer; licence.compilation names the licence for what Rewire made and says what it covers and excludes. A model's own terms are in its license field and are not terms for this data.`,
         "No key is needed and nothing is written. Use GET. Addresses end in a slash; an address without one is redirected.",

@@ -70,6 +70,13 @@ export type ProtocolLink = {
   href: string;
 };
 
+export type ProtocolCount = {
+  id: string;
+  label: string;
+  href: string;
+  count: number;
+};
+
 export type NotModelCollapseNotice = {
   count: number;
   totalCount: number;
@@ -203,29 +210,40 @@ export function collapseComparisonRows(
   };
 }
 
+/** Protocol pages for the tests whose rows contain any of `ids`, with unique matched entry counts, ordered by count. */
+export function protocolCountsForIds(
+  ids: ReadonlySet<string>,
+  comparisons: readonly Comparison[],
+  returnTo?: string,
+): ProtocolCount[] {
+  if (ids.size === 0) return [];
+  const hitsByHref = new Map<string, { id: string; label: string; href: string; matched: Set<string> }>();
+  for (const c of comparisons) {
+    const protocol = c.protocols[0];
+    const href = protocolLinkHref(protocol, returnTo);
+    if (!protocol || !href) continue;
+    const matched = new Set<string>();
+    for (const r of c.rows) {
+      if (ids.has(r.id)) matched.add(r.id);
+      if (r.parentId !== null && ids.has(r.parentId)) matched.add(r.parentId);
+    }
+    if (matched.size === 0) continue;
+    const existing = hitsByHref.get(href);
+    if (existing) for (const id of matched) existing.matched.add(id);
+    else hitsByHref.set(href, { id: protocol.id, label: c.title, href, matched });
+  }
+  return [...hitsByHref.values()]
+    .map(({ id, label, href, matched }) => ({ id, label, href, count: matched.size }))
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+}
+
 /** Protocol pages for the tests whose rows contain any of `ids`, ordered by hit count. */
 export function protocolLinksForIds(
   ids: ReadonlySet<string>,
   comparisons: readonly Comparison[],
   returnTo?: string,
 ): ProtocolLink[] {
-  if (ids.size === 0) return [];
-  const hitsByHref = new Map<string, { label: string; href: string; count: number }>();
-  for (const c of comparisons) {
-    const href = protocolLinkHref(c.protocols[0], returnTo);
-    if (!href) continue;
-    let count = 0;
-    for (const r of c.rows) {
-      if (ids.has(r.id) || (r.parentId !== null && ids.has(r.parentId))) count++;
-    }
-    if (count === 0) continue;
-    const existing = hitsByHref.get(href);
-    if (existing) existing.count += count;
-    else hitsByHref.set(href, { label: c.title, href, count });
-  }
-  return [...hitsByHref.values()]
-    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
-    .map(({ label, href }) => ({ label, href }));
+  return protocolCountsForIds(ids, comparisons, returnTo).map(({ label, href }) => ({ label, href }));
 }
 
 /**
@@ -243,7 +261,7 @@ export function collapseNotRanked(
     comparisons?: readonly Comparison[];
     returnTo?: string;
   } = {},
-): { shown: NotRanked[]; notice?: NotModelCollapseNotice } {
+): { shown: NotRanked[]; notice?: NotModelCollapseNotice; tests?: ProtocolCount[] } {
   const notModelIds = new Set(
     notRanked.filter((item) => item.reason === "not a model record").map((item) => item.model_id),
   );
@@ -258,13 +276,15 @@ export function collapseNotRanked(
   if (listed.size <= COLLAPSE_THRESHOLD) {
     return { shown: [...notRanked] };
   }
+  const tests = protocolCountsForIds(listed, comparisons, returnTo);
   return {
     shown: notRanked.filter((item) => !listed.has(item.model_id)),
     notice: {
       count: listed.size,
       totalCount: notRanked.length,
-      protocolLinks: protocolLinksForIds(listed, comparisons, returnTo),
+      protocolLinks: tests.map(({ label, href }) => ({ label, href })),
     },
+    tests,
   };
 }
 

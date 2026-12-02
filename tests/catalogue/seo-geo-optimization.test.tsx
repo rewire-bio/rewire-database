@@ -411,7 +411,7 @@ describe("Feature 11: Generative Engine Optimization (GEO) Lead Summaries", () =
   });
 
   it("TC-GEO-04: the homepage takeaway falls back to each use case's single-test result, with its protocol and source, when there is no ranking across studies", () => {
-    const headlines = (boards: typeof VARIANT_BOARD[]) => boards.map((leaderboard) => headlineForUseCase({ leaderboard }));
+    const headlines = (boards: typeof VARIANT_BOARD[]) => boards.map((leaderboard) => headlineForUseCase({ leaderboard, singleTestStudies: 1 }));
     const data = homepageTakeaway(headlines([VARIANT_BOARD, EMPTY_BOARD, RUNTIME_BOARD]));
     expect(data.title).toBe("Benchmark Takeaway");
     expect(data.primaryStatement).toContain("on Fixture DMS substitutions, All assays (Spearman), Alpha scored 0.600");

@@ -93,7 +93,7 @@ export default function AgentsPage() {
 
       <section aria-labelledby="contested-heading" className={styles.section}>
         <h2 id="contested-heading">Contested results</h2>
-        <p>Each release flags studies that disagree with what other studies report for the same models, and records what we are doing to resolve each case. The findings are leads, not findings of error, and never withhold a result. People read them at <a href="/contested/">contested results</a>; agents can read the same findings two ways.</p>
+        <p>Each release flags studies that disagree with what other studies report for the same models, and records what we are doing to resolve each case. People read them at <a href="/contested/">contested results</a>; agents can read the same findings two ways.</p>
         <h3>Public API</h3>
         <ul>
           {discrepancyApi(releaseId).map((p) => <li key={p.name}><code>{p.name}</code>: {p.input}. Returns {p.returns}.</li>)}

@@ -177,7 +177,7 @@ describe("order across studies", () => {
       layout: "metrics" as const,
       headline: { metric: "score", label: "Score", direction: "higher" as const },
       columns: [],
-      rows: notModels.slice(0, 2).map((m) => ({
+      rows: notModels.map((m) => ({
         id: m.model_id,
         name: m.name,
         detail: null,

@@ -230,7 +230,9 @@ export function protocolLinksForIds(
 
 /**
  * Collapse "not a model record" entries from a board's not_ranked list when more than
- * COLLAPSE_THRESHOLD of them appear, keeping every other entry in original order.
+ * COLLAPSE_THRESHOLD of them appear, keeping every other entry in original order. An entry is
+ * counted only when one of the linked test pages lists it; one that no linked page lists stays
+ * in the list, so the notice never points a reader to a page that lacks what it hides.
  */
 export function collapseNotRanked(
   notRanked: readonly NotRanked[],
@@ -242,17 +244,26 @@ export function collapseNotRanked(
     returnTo?: string;
   } = {},
 ): { shown: NotRanked[]; notice?: NotModelCollapseNotice } {
-  const notModels = notRanked.filter((item) => item.reason === "not a model record");
-  if (notModels.length <= COLLAPSE_THRESHOLD) {
+  const notModelIds = new Set(
+    notRanked.filter((item) => item.reason === "not a model record").map((item) => item.model_id),
+  );
+  const listed = new Set<string>();
+  for (const comparison of comparisons) {
+    if (!protocolLinkHref(comparison.protocols[0], returnTo)) continue;
+    for (const row of comparison.rows) {
+      if (notModelIds.has(row.id)) listed.add(row.id);
+      if (row.parentId !== null && notModelIds.has(row.parentId)) listed.add(row.parentId);
+    }
+  }
+  if (listed.size <= COLLAPSE_THRESHOLD) {
     return { shown: [...notRanked] };
   }
-  const notModelIds = new Set(notModels.map((item) => item.model_id));
   return {
-    shown: notRanked.filter((item) => item.reason !== "not a model record"),
+    shown: notRanked.filter((item) => !listed.has(item.model_id)),
     notice: {
-      count: notModels.length,
+      count: listed.size,
       totalCount: notRanked.length,
-      protocolLinks: protocolLinksForIds(notModelIds, comparisons, returnTo),
+      protocolLinks: protocolLinksForIds(listed, comparisons, returnTo),
     },
   };
 }

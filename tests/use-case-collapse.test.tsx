@@ -407,6 +407,13 @@ describe("comparison, leaderboard and board collapsing", () => {
       reason: "not a model record" as const,
       study_ids: ["s2"],
     }));
+    // Not models either, but no test on the page lists them: they must stay in the list.
+    const notModelsUnlisted = Array.from({ length: 7 }, (_, i) => ({
+      model_id: `sub-unlisted-${i}`,
+      name: `Unlisted Method ${i}`,
+      reason: "not a model record" as const,
+      study_ids: ["s3"],
+    }));
     const compA = comparisonWith(
       notModelsA.map((m) => row(m.model_id, m.name, 0.5)),
     );
@@ -451,7 +458,7 @@ describe("comparison, leaderboard and board collapsing", () => {
           basis: "several studies",
         },
       ],
-      not_ranked: [...notModelsA, ...named, ...notModelsB],
+      not_ranked: [...notModelsA, ...named, ...notModelsB, ...notModelsUnlisted],
       studies: {
         s1: { source_ids: ["src-1"], dois: ["10.1000/1"] },
         s2: { source_ids: ["src-2"], dois: ["10.1000/2"] },
@@ -467,6 +474,7 @@ describe("comparison, leaderboard and board collapsing", () => {
     expect(html).toContain("Named Model 14: not compared with the main group of models");
     expect(html).not.toContain("Submission A 0");
     expect(html).not.toContain("Submission B 0");
+    for (let i = 0; i < 7; i++) expect(html).toContain(`Unlisted Method ${i}`);
     expect(html).toContain("1,069 entries that are not models in this database are not listed.");
     expect(html).toContain("See them on the test pages:");
     expect(html).toContain('href="/database/protocol/prot-vcc/?return_to=%2Fuse-cases%2Ftest%2F"');

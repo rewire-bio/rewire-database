@@ -67,12 +67,13 @@ export const trpcPath = (procedure: string, input?: Record<string, unknown>, enc
   `/api/trpc/${procedure}${input ? `?input=${encoded ? encodeURIComponent(JSON.stringify(input)) : JSON.stringify(input)}` : ""}`;
 
 import { generateLlmsTxt, type Orders } from "./llm-discoverability";
+import type { RecordLookup } from "./single-test-studies";
 import type { LeaderboardResult } from "./use-case-leaderboard";
 
 export const rerunPrompt = (recipeId: string, protocolId: string) =>
   `Using the ${PLUGIN} plugin, run recipe ${recipeId} (protocol ${protocolId}) locally and compare the result with the published values.`;
 
 /** The plain-text guide served at /llms.txt and /agents.md. */
-export function agentGuide(releaseId: string, boards: readonly LeaderboardResult[] = [], orders?: Orders): string {
-  return generateLlmsTxt(releaseId, boards, orders);
+export function agentGuide(releaseId: string, boards: readonly LeaderboardResult[] = [], orders?: Orders, record?: RecordLookup): string {
+  return generateLlmsTxt(releaseId, boards, orders, record);
 }

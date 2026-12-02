@@ -140,7 +140,7 @@ describe("order across studies", () => {
     expect(words).toContain("Strength is the chance of beating an average model on this page, with its range when any one study is left out.");
     expect(words).toContain("Position Model Strength Studies Basis");
     expect(words).toContain("Each row pools a model's versions and sizes.");
-    expect(words).toContain("Ranks 6 models compared in two or more of the 9 studies. Everything else the studies compared is listed under Not ranked, with the reason.");
+    expect(words).toContain("6 models are ranked: each was compared in two or more of the 9 studies. 23 more were compared in one study only and 11 entries are not models in this database; Not ranked below lists them with the reason.");
     expect(words).not.toContain("comparison group");
   });
   it("shows every row of a long board, wide position ranges included", () => {
@@ -251,7 +251,7 @@ describe("use-case page", () => {
     const links = [...nav.slice(0, nav.indexOf("</nav>")).matchAll(/<a href="#([^"]+)"[^>]*>([^<]+)<\/a>/g)].map(([, id, label]) => [id, label]);
     const headings = [...html.matchAll(/<section id="([^"]+)"[^>]*><h2>([^<]+)<\/h2>/g)].map(([, id, label]) => [id, label]);
     expect(links).toEqual(headings);
-    expect(links.slice(0, 3)).toEqual([["order", "Ranking across studies"], ["ranking", "Ranking on one test, from one study"], ["tools", "Tools compared"]]);
+    expect(links.slice(0, 3)).toEqual([["order", "Ranking across studies"], ["ranking", "Ranking on one test"], ["tools", "Tools compared"]]);
   });
   it("builds the takeaway and the ItemList from the ranking across studies, and shows it first", () => {
     dataRoot(JSON.stringify(fixture));
@@ -268,10 +268,26 @@ describe("use-case page", () => {
     expect(list.itemListElement.map((i: { position: number; name: string }) => [i.position, i.name]).slice(0, 3)).toEqual([[1, "Pangolin"], [2, "AlphaGenome"], [3, "SpliceAI"]]);
     expect(list.itemListElement[1].item.description).toBe("Position across studies: 1 to 6 of 6");
   });
-  it("leads with the single-test ranking, said to be one study's result, when the board ranks nobody", () => {
+  it("shows the single-test summary under the single-test heading on every page that has one, whichever ranking leads", () => {
+    dataRoot(JSON.stringify(fixture));
+    const summary = (html: string) => {
+      const section = html.slice(html.indexOf('<section id="ranking"'));
+      const box = section.slice(section.indexOf('data-testid="use-case-single-test-takeaway"'), section.indexOf('data-testid="use-case-leaderboard"'));
+      return text("<x " + box);
+    };
+    const led = summary(page("splicing-follow-up", [scored()]));
+    const alone = summary(page("utr-translation-baselines", [scored()]));
+    for (const box of [led, alone]) {
+      expect(box).toMatch(/Best on this test .*Best reported value .*Recall .*Baseline on this protocol .*Ranked tools 2/);
+      expect(box).toContain("These are results on one test. 2 tools have a value on this protocol;");
+    }
+    expect(led).toBe(alone);
+  });
+  it("leads with the single-test ranking when the board ranks nobody", () => {
     dataRoot(JSON.stringify(fixture));
     const html = page("utr-translation-baselines", [scored()]);
-    expect(text(html)).toContain("This is one study's result on one test.");
+    const takeaway = text(html.slice(html.indexOf('data-testid="use-case-geo-takeaway"'), html.indexOf('<section id="ranking"')));
+    expect(takeaway.replace(/&quot;/g, '"')).toMatch(/For "Fixture use case", on .* These are results on one test\./);
     const list = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1])).find((j) => j["@type"] === "ItemList");
     expect(list.name).toBe("Fixture use case - Biological Model Rankings");
     expect(html).toContain('<section id="ranking"');

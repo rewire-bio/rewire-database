@@ -309,7 +309,7 @@ export function PredictiveEntityDetail({ detail }: { detail: RecordDetail }) {
               <ul>
                 {orders.map(({ board, row }) => (
                   <li key={board.use_case}>
-                    <Link href={`/use-cases/${board.use_case}/#order`}>{catalogueText(board.title)}</Link>: {positionsLabel(row.positions)} of {board.rows.length}, across {board.counts.studies} studies
+                    <a href={`/use-cases/${board.use_case}/#order`}>{catalogueText(board.title)}</a>: {positionsLabel(row.positions)} of {board.rows.length}, across {board.counts.studies} studies
                     {row.basis === "mostly one study" && "; most of its comparisons come from one study"}
                   </li>
                 ))}

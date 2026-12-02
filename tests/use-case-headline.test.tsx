@@ -3,12 +3,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { Board, BoardRow, BoardsFile } from "../lib/boards";
 import { GeoTakeaway } from "../components/catalogue/GeoTakeaway";
 import {
-  SINGLE_TEST_NOTE,
   homepageTakeaway,
   noOrderText,
   placeOfText,
   positionsLabel,
   headlineForUseCase,
+  singleTestNote,
 } from "../lib/use-case-headline";
 import { EMPTY_BOARD, VARIANT_BOARD } from "./catalogue/fixtures/leaderboards";
 import fixture from "./fixtures/boards.json";
@@ -23,7 +23,7 @@ function boardOf(shape: Shape[]): Board {
   board.counts = { ...board.counts, ranked: board.rows.length };
   return board;
 }
-const headline = (board?: Board | null, leaderboard = VARIANT_BOARD) => headlineForUseCase({ leaderboard, board });
+const headline = (board?: Board | null, leaderboard = VARIANT_BOARD, singleTestStudies?: number) => headlineForUseCase({ leaderboard, board, singleTestStudies });
 const text = (html: string) => html.replace(/<!-- -->/g, "").replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim();
 
 describe("which ranking leads a use case", () => {
@@ -35,9 +35,8 @@ describe("which ranking leads a use case", () => {
       'For "Fixture variant effect", CADD comes first in the ranking across 9 studies, and no other model could be first. Its place rests on comparisons from several studies.',
     );
     expect(h.takeaway.highlights).toBeUndefined();
-    expect(h.takeaway.secondaryStatement).toBe(
-      "3 models are ranked. A model is included only when two or more studies compared it with other models. Below it, a second ranking shows one study's result on one test.",
-    );
+    // A settled first place needs no explanation of ranges; the counts are left to the section.
+    expect(h.takeaway.secondaryStatement).toBe("A second ranking, below this one, shows the results of one test.");
     expect(h.noOrder).toBeNull();
   });
 
@@ -50,6 +49,8 @@ describe("which ranking leads a use case", () => {
     );
     expect(statement).not.toMatch(/(Pangolin|AlphaGenome|SpliceAI) comes first/);
     expect(statement).not.toContain("MMSplice");
+    // The first range a reader meets is explained where it appears, once.
+    expect(h.takeaway.secondaryStatement).toBe("A range such as 1 to 3 means the studies support any of those places. A second ranking, below this one, shows the results of one test.");
   });
 
   it("finds every row that could be first, not only the first rows, and counts the ones it does not name", () => {
@@ -80,24 +81,51 @@ describe("which ranking leads a use case", () => {
     expect(h.lead).toBe("single-test");
     expect(h.board).toBeNull();
     expect(h.noOrder).toBe("There is no ranking across studies for this use case: only one study in this release compares models for it.");
-    expect(h.takeaway.primaryStatement).toMatch(/^For "Fixture variant effect", on Fixture DMS substitutions/);
-    expect(h.takeaway.secondaryStatement).toMatch(new RegExp(`^${SINGLE_TEST_NOTE.replace(".", "\\.")} `));
+    expect(h.takeaway.primaryStatement).toMatch(/^For "Fixture variant effect", on Fixture DMS substitutions.* These are results on one test\.$/);
+    expect(h.takeaway.highlights).toBeUndefined();
+  });
+
+  it("keeps the single-test summary, with its best value, metric, baseline and counts, for the single-test heading", () => {
+    for (const h of [headline(boardOf([["CADD", [1, 1]], ["phyloP", [2, 6]]]), VARIANT_BOARD, 1), headline(null, VARIANT_BOARD, 1)]) {
+      const summary = h.singleTest!;
+      expect(summary.title).toBe("Best on this test");
+      expect(summary.highlights!.map((item) => item.label)).toEqual(["Best reported value", "Spearman", "Baseline on this protocol", "Ranked tools"]);
+      expect(summary.highlights![0].value).toBe("Alpha");
+      expect(summary.secondaryStatement).toMatch(/^This is one study's result on one test\. 4 tools have a value on this protocol;/);
+      expect(summary.secondaryStatement).toContain("Fixture alignment baseline, scored 0.400 on the same protocol");
+    }
+    expect(headline(null, EMPTY_BOARD).singleTest).toBeNull();
+  });
+
+  it("says one study's result only when the results come from one study, and otherwise how many", () => {
+    expect(singleTestNote(1)).toBe("This is one study's result on one test.");
+    expect(singleTestNote(2)).toBe("These are results from 2 studies on one test.");
+    expect(singleTestNote()).toBe("These are results on one test.");
+    expect(headline(null, VARIANT_BOARD, 2).takeaway.primaryStatement).toMatch(/These are results from 2 studies on one test\.$/);
+    expect(headline(null, VARIANT_BOARD, 2).singleTest!.secondaryStatement).toMatch(/^These are results from 2 studies on one test\. /);
   });
 
   it("falls back to the single-test ranking with no board, and has no ranking at all without either", () => {
     const h = headline(null);
     expect(h.lead).toBe("single-test");
     expect(h.noOrder).toBeNull();
-    expect(h.takeaway.secondaryStatement).toContain("This is one study's result on one test.");
     const none = headline(undefined, EMPTY_BOARD);
     expect(none.lead).toBe("none");
     expect(none.takeaway.primaryStatement).toContain("No ranking");
   });
 
+  it("adds no second no-ranking sentence when no study compares models at all", () => {
+    const board = boardOf([]);
+    board.counts = { ...board.counts, studies: 0, ranked: 0 };
+    expect(headline(board, EMPTY_BOARD).noOrder).toBeNull();
+    expect(headline(board).noOrder).toBeNull();
+  });
+
   it("says in one sentence why a board ranks nobody, from its counts", () => {
     const counts = splicing().counts;
     expect(noOrderText({ counts: { ...counts, studies: 0 } })).toBe("There is no ranking across studies for this use case: no study in this release compares models for it yet.");
-    expect(noOrderText({ counts: { ...counts, studies: 3 } })).toBe("There is no ranking across studies for this use case: fewer than two models were compared in two or more of its 3 studies.");
+    expect(noOrderText({ counts: { ...counts, studies: 1 } })).toBe("There is no ranking across studies for this use case: only one study in this release compares models for it.");
+    expect(noOrderText({ counts: { ...counts, studies: 2 } })).toBe("There is no ranking across studies for this use case: its 2 studies have fewer than two models in common.");
   });
 
   it("prints positions in plain words", () => {
@@ -121,8 +149,20 @@ describe("homepage cards", () => {
     expect(tie).toMatchObject({ label: "Tied use case", href: "/use-cases/tied/", value: "3 models could be first", subtext: "4 models ranked across 9 studies" });
     expect(tie.rows).toEqual([{ position: "1 to 5", name: "Pangolin" }, { position: "1 to 8", name: "AlphaGenome" }, { position: "1 to 5", name: "SpliceAI" }]);
     expect(clear.value).toBe("CADD comes first");
-    expect(clear.subtext).toBe("2 models ranked across 9 studies; most of its comparisons come from one study");
+    expect(clear.subtext).toBe("2 models ranked across 9 studies; most of CADD's comparisons come from one study");
     expect(clear.rows![0]).toEqual({ position: "1", name: "CADD" });
+  });
+
+  it("say which of the models that could be first rest mostly on one study, not every ranked model", () => {
+    const card = (shape: Shape[]) => homepageTakeaway([headline(boardOf(shape))]).highlights![0].subtext;
+    expect(card([["A", [1, 4], "mostly one study"], ["B", [1, 6], "mostly one study"], ["C", [2, 8]]])).toBe("3 models ranked across 9 studies; the 2 that could be first each rest mostly on one study");
+    expect(card([["A", [1, 4], "mostly one study"], ["B", [1, 6]], ["C", [1, 8]]])).toBe("3 models ranked across 9 studies; 1 of the 3 that could be first rests mostly on one study");
+  });
+
+  it("list the takeaway one use case per item", () => {
+    expect(data.statements).toHaveLength(2);
+    const html = renderToStaticMarkup(<GeoTakeaway data={data} testId="home-geo-takeaway" />);
+    expect(html.match(/<ul[^>]*>([\s\S]*?)<\/ul>/)![1].split("<li>").length - 1).toBe(2);
   });
 
   it("render as cards with a linked use case and an ordered list of rows", () => {
@@ -134,10 +174,11 @@ describe("homepage cards", () => {
     expect(text(html)).toContain("A range such as 1 to 3 means the studies support any of those places.");
   });
 
-  it("fall back to the single-test result, labelled as one study's, for a use case without a ranking across studies", () => {
-    const [card] = homepageTakeaway([headline(null)]).highlights!;
+  it("fall back to the single-test result, labelled by how many studies it comes from, for a use case without a ranking across studies", () => {
+    const [card] = homepageTakeaway([headline(null, VARIANT_BOARD, 1)]).highlights!;
     expect(card.rows).toBeUndefined();
     expect(card.value).toBe("Alpha");
     expect(card.subtext).toBe("One study's result on one test: Spearman 0.600");
+    expect(homepageTakeaway([headline(null, VARIANT_BOARD, 2)]).highlights![0].subtext).toBe("Results from 2 studies on one test: Spearman 0.600");
   });
 });

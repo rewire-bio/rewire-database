@@ -4,8 +4,8 @@
  * so the rule lives here only.
  *
  * The ranking across studies (the release's use-case board, lib/boards.ts) leads whenever it ranks
- * two or more models. Otherwise the single-test ranking (lib/use-case-leaderboard.ts) leads, and is
- * described as one study's result on one test. Pure: no file access.
+ * two or more models. Otherwise the single-test ranking (lib/use-case-leaderboard.ts) leads. Either
+ * way the single-test ranking says how many studies its results come from. Pure: no file access.
  */
 
 import type { Board, BoardRow } from "./boards";
@@ -15,9 +15,14 @@ import type { LeaderboardResult } from "./use-case-leaderboard";
 /** Heading of the ranking across studies wherever the site shows it. */
 export const ORDER_HEADING = "Ranking across studies";
 /** Heading of the single-test ranking wherever it follows the ranking across studies, or stands alone. */
-export const SINGLE_TEST_HEADING = "Ranking on one test, from one study";
-/** How a single-test result is described when it is all a use case has. */
-export const SINGLE_TEST_NOTE = "This is one study's result on one test.";
+export const SINGLE_TEST_HEADING = "Ranking on one test";
+
+/** What a single-test ranking rests on, given how many studies its results come from (lib/single-test-studies.ts). */
+export function singleTestNote(studies?: number): string {
+  if (studies === 1) return "This is one study's result on one test.";
+  if (studies && studies > 1) return `These are results from ${studies} studies on one test.`;
+  return "These are results on one test.";
+}
 /** A tie at the top names at most this many models; the rest are counted. */
 export const MAX_NAMED = 3;
 /** The homepage cards show this many rows of each ranking across studies. */
@@ -33,7 +38,11 @@ export type UseCaseHeadline = {
   /** Rows of the ranking across studies that could be first: every row whose best position is 1. */
   leaders: BoardRow[];
   leaderboard: LeaderboardResult;
+  /** How many studies the single-test ranking's results come from, when the caller counted them. */
+  singleTestStudies?: number;
   takeaway: GeoTakeawayData;
+  /** The single-test ranking's own summary, shown under its heading; null when it ranks nothing. */
+  singleTest: GeoTakeawayData | null;
   /** Why there is no ranking across studies, when the release has a board for the use case that ranks fewer than two models. */
   noOrder: string | null;
 };
@@ -60,6 +69,13 @@ export function positionsLabel(positions: BoardRow["positions"]): string {
   return `${positions[0] === positions[1] ? "position" : "positions"} ${placesText(positions)}`;
 }
 
+/** A short label for a single-test value: "One study's result on one test". */
+export function singleTestLabel(studies?: number): string {
+  if (studies === 1) return "One study's result on one test";
+  if (studies && studies > 1) return `Results from ${studies} studies on one test`;
+  return "Result on one test";
+}
+
 /** Names, capped at MAX_NAMED, with the rest counted: "A, B, C and 2 other models". */
 function namesText(rows: readonly BoardRow[], name: (row: BoardRow) => string = (row) => row.name): string {
   const named = rows.slice(0, MAX_NAMED).map(name);
@@ -72,7 +88,7 @@ export function noOrderText(board: Pick<Board, "counts">): string {
   const studies = board.counts.studies;
   if (studies === 0) return "There is no ranking across studies for this use case: no study in this release compares models for it yet.";
   if (studies === 1) return "There is no ranking across studies for this use case: only one study in this release compares models for it.";
-  return `There is no ranking across studies for this use case: fewer than two models were compared in two or more of its ${studies} studies.`;
+  return `There is no ranking across studies for this use case: its ${studies} studies have fewer than two models in common.`;
 }
 
 /** The sentences that say which model or models could be first, and how sure that is. */
@@ -96,43 +112,64 @@ function orderStatement(title: string, board: Board, leaders: BoardRow[]): strin
   return `For "${title}", no single model comes first in the ranking across ${studies}. ${tied} could each be first; the studies do not separate them. ${basis}`;
 }
 
+const hasSingleTest = (leaderboard: LeaderboardResult) => !!leaderboard.protocol && leaderboard.rows.length > 0;
+
 function orderTakeaway(title: string, board: Board, leaders: BoardRow[], leaderboard: LeaderboardResult): GeoTakeawayData {
-  const below = leaderboard.protocol && leaderboard.rows.length ? " Below it, a second ranking shows one study's result on one test." : "";
+  // The first position range a reader meets is in this takeaway, so it is explained here.
+  const ranged = leaders.find((row) => row.positions[0] !== row.positions[1]);
+  const range = ranged ? `A range such as ${placesText(ranged.positions)} means the studies support any of those places.` : "";
+  const below = hasSingleTest(leaderboard) ? "A second ranking, below this one, shows the results of one test." : "";
   return {
     title: "Executive Takeaway",
     primaryStatement: orderStatement(title, board, leaders),
-    secondaryStatement: `${plural(board.rows.length, "model is", "models are")} ranked. A model is included only when two or more studies compared it with other models.${below}`,
+    ...(range || below ? { secondaryStatement: [range, below].filter(Boolean).join(" ") } : {}),
   };
 }
 
-/** Decides which ranking leads for one use case and builds its takeaway. `board` is the release's raw board, if any. */
-export function headlineForUseCase({ leaderboard, board }: { leaderboard: LeaderboardResult; board?: Board | null }): UseCaseHeadline {
-  const base = { slug: leaderboard.use_case_slug, title: leaderboard.use_case_title, leaderboard };
+/** The single-test ranking's summary: its best value, metric, baseline and counts, and how many studies it rests on. */
+function singleTestSummary(leaderboard: LeaderboardResult, studies?: number): GeoTakeawayData | null {
+  if (!hasSingleTest(leaderboard)) return null;
+  const single = generateUseCaseTakeaway({ leaderboard });
+  return { ...single, title: "Best on this test", secondaryStatement: `${singleTestNote(studies)} ${single.secondaryStatement ?? ""}`.trim() };
+}
+
+/**
+ * Decides which ranking leads for one use case and builds its takeaway. `board` is the release's raw
+ * board, if any; `singleTestStudies` is how many studies the single-test results come from.
+ */
+export function headlineForUseCase({ leaderboard, board, singleTestStudies }: {
+  leaderboard: LeaderboardResult;
+  board?: Board | null;
+  singleTestStudies?: number;
+}): UseCaseHeadline {
+  const base = { slug: leaderboard.use_case_slug, title: leaderboard.use_case_title, leaderboard, singleTestStudies, singleTest: singleTestSummary(leaderboard, singleTestStudies) };
   if (board && board.rows.length >= 2) {
     const leaders = board.rows.filter((row) => row.positions[0] === 1);
     return { ...base, lead: "order", board, leaders, takeaway: orderTakeaway(base.title, board, leaders, leaderboard), noOrder: null };
   }
-  const noOrder = board ? noOrderText(board) : null;
-  const single = generateUseCaseTakeaway({ leaderboard });
-  if (!leaderboard.protocol || !leaderboard.rows.length) return { ...base, lead: "none", board: null, leaders: [], takeaway: single, noOrder };
+  // With no study at all, the takeaway's own "No ranking" sentence already says so.
+  const noOrder = board && board.counts.studies > 0 ? noOrderText(board) : null;
+  if (!hasSingleTest(leaderboard)) return { ...base, lead: "none", board: null, leaders: [], takeaway: generateUseCaseTakeaway({ leaderboard }), noOrder };
   return {
     ...base,
     lead: "single-test",
     board: null,
     leaders: [],
-    takeaway: {
-      ...single,
-      secondaryStatement: `${SINGLE_TEST_NOTE} ${single.secondaryStatement ?? ""}`.trim(),
-    },
+    takeaway: { title: "Executive Takeaway", primaryStatement: headlineSentence({ ...base, lead: "single-test" }) },
     noOrder,
   };
 }
 
 /** The first sentence of a headline's takeaway, for lists that give one line per use case. */
-export function headlineSentence(headline: UseCaseHeadline): string {
-  if (headline.lead === "order") return orderStatement(headline.title, headline.board!, headline.leaders);
-  if (headline.lead === "single-test") return `For "${headline.title}", ${leadStatement(headline.leaderboard)}. ${SINGLE_TEST_NOTE}`;
+export function headlineSentence(headline: Pick<UseCaseHeadline, "lead" | "title" | "leaderboard" | "singleTestStudies"> & Partial<Pick<UseCaseHeadline, "board" | "leaders">>): string {
+  if (headline.lead === "order") return orderStatement(headline.title, headline.board!, headline.leaders!);
+  if (headline.lead === "single-test") return `For "${headline.title}", ${leadStatement(headline.leaderboard)}. ${singleTestNote(headline.singleTestStudies)}`;
   return `No ranking for "${headline.title}" in this release.`;
+}
+
+/** Why a use case has no ranking across studies, for the text files: the page's sentence, or that the release has no board. */
+export function noOrderReason(board: Board | null | undefined): string {
+  return board ? noOrderText(board) : "There is no ranking across studies for this use case in this release.";
 }
 
 /** A homepage card: the top of the ranking across studies, or the one-test lead when there is none. */
@@ -141,12 +178,16 @@ function homeCard(headline: UseCaseHeadline): GeoHighlightItem {
   if (headline.lead === "order") {
     const board = headline.board!;
     const settled = headline.leaders.length === 1 && headline.leaders[0].positions[1] === 1;
+    // About the models that could be first, not every ranked model.
+    const leaders = headline.leaders.length;
     const oneStudy = headline.leaders.filter((row) => row.basis === "mostly one study").length;
     const basis = !oneStudy
       ? ""
-      : oneStudy === headline.leaders.length
-        ? headline.leaders.length === 1 ? "; most of its comparisons come from one study" : "; each of them rests mostly on one study"
-        : "; some of them rest mostly on one study";
+      : leaders === 1
+        ? `; most of ${headline.leaders[0].name}'s comparisons come from one study`
+        : oneStudy === leaders
+          ? `; the ${leaders} that could be first each rest mostly on one study`
+          : `; ${oneStudy} of the ${leaders} that could be first ${oneStudy === 1 ? "rests" : "rest"} mostly on one study`;
     return {
       label: headline.title,
       href,
@@ -161,7 +202,7 @@ function homeCard(headline: UseCaseHeadline): GeoHighlightItem {
     label: headline.title,
     href,
     value: top.model_name,
-    subtext: `One study's result on one test: ${board.protocol!.metric_label} ${top.display_value}`,
+    subtext: `${singleTestLabel(headline.singleTestStudies)}: ${board.protocol!.metric_label} ${top.display_value}`,
   };
 }
 
@@ -172,6 +213,7 @@ export function homepageTakeaway(headlines: readonly UseCaseHeadline[]): GeoTake
   return {
     title: "Benchmark Takeaway",
     primaryStatement: shown.map(headlineSentence).join(" "),
+    statements: shown.map(headlineSentence),
     secondaryStatement:
       "Each card ranks models across every published study that compared them. A range such as 1 to 3 means the studies support any of those places. Open a use case for the studies behind each place.",
     highlights: shown.map(homeCard),

@@ -26,6 +26,20 @@ function RecordName({ id, name, record, returnTo }: { id: string; name: string; 
   return <a href={`${recordHref(found)}?return_to=${encodeURIComponent(returnTo)}`}>{catalogueText(name)}</a>;
 }
 
+/** "10 models are ranked: each was compared in two or more of the 10 studies. 30 more were compared in one study only." */
+export function rankedText(counts: Board["counts"]): string {
+  const ranked = `${plural(counts.ranked, "model is", "models are")} ranked: each was compared in two or more of the ${plural(counts.studies, "study", "studies")}.`;
+  const others = [
+    counts.one_study ? `${counts.one_study} more ${counts.one_study === 1 ? "was" : "were"} compared in one study only` : "",
+    counts.not_connected ? `${counts.not_connected} ${counts.not_connected === 1 ? "was" : "were"} not compared with the main group of models` : "",
+    counts.too_few ? `${counts.too_few} had no second model to rank against` : "",
+    counts.not_a_model ? `${counts.not_a_model} ${counts.not_a_model === 1 ? "entry is not a model" : "entries are not models"} in this database` : "",
+  ].filter(Boolean);
+  if (!others.length) return ranked;
+  const list = others.length === 1 ? others[0] : `${others.slice(0, -1).join(", ")} and ${others[others.length - 1]}`;
+  return `${ranked} ${list.charAt(0).toUpperCase()}${list.slice(1)}; Not ranked below lists them with the reason.`;
+}
+
 /** The chart's 0 to 100 percent axis, inside the track's 3 percent margins. */
 const along = (share: number) => 3 + 94 * share;
 
@@ -126,8 +140,7 @@ export function UseCaseBoard({
         model were run on one test. Each row pools a model&apos;s versions and sizes.
       </p>
       <p className={styles.muted}>
-        Ranks {plural(counts.ranked, "model")} compared in two or more of the {plural(counts.studies, "study", "studies")}.
-        {board.not_ranked.length > 0 && " Everything else the studies compared is listed under Not ranked, with the reason."}
+        {rankedText(counts)}
       </p>
       <div className={styles.tableWrap} tabIndex={0} role="region" aria-label={`Ranking across studies for ${board.title}`}>
         <table className={styles.table}>

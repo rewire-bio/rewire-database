@@ -24,6 +24,10 @@ export function GeoTakeaway({
   if (!primaryStatement) return null;
 
   const highlights = data?.highlights;
+  const statements = data?.statements;
+  const primary = statements?.length
+    ? <ul className={`${styles.primaryStatement} ${highlights ? styles.srOnly : ""}`}>{statements.map((s) => <li key={s}>{s}</li>)}</ul>
+    : null;
 
   return (
     <section
@@ -37,7 +41,7 @@ export function GeoTakeaway({
       </div>
       {highlights ? (
         <>
-          <p className={styles.srOnly}>{primaryStatement}</p>
+          {primary ?? <p className={styles.srOnly}>{primaryStatement}</p>}
           <div className={styles.highlightsGrid}>
             {highlights.map((item) => (
               <div key={item.label} className={styles.highlightCard} data-testid={item.rows ? "order-card" : undefined}>
@@ -58,7 +62,7 @@ export function GeoTakeaway({
           </div>
         </>
       ) : (
-        <p className={styles.primaryStatement}>{primaryStatement}</p>
+        primary ?? <p className={styles.primaryStatement}>{primaryStatement}</p>
       )}
       {secondaryStatement && (
         <p className={styles.secondaryStatement}>

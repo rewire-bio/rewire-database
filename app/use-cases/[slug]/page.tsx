@@ -22,6 +22,7 @@ import { UseCaseBoard } from "@/components/catalogue/UseCaseBoard";
 import { releaseBoards } from "@/lib/use-case-boards";
 import { ORDER_HEADING, SINGLE_TEST_HEADING, placeOfText, headlineForUseCase } from "@/lib/use-case-headline";
 import { recordHref } from "@/lib/omics";
+import { singleTestStudyCount } from "@/lib/single-test-studies";
 import {
   COLLAPSE_THRESHOLD,
   COLLAPSE_TOP_COUNT,
@@ -78,7 +79,11 @@ export default function UseCasePage({ params }: { params: Params }) {
   const lookup = (id: string) => query.record?.(id) ?? null;
   // Verdicts within studies, combined across every test of the use case. It leads when it ranks two or
   // more models; otherwise the single-test ranking does (lib/use-case-headline.ts).
-  const headline = headlineForUseCase({ leaderboard, board: releaseBoards(detail.release_id)?.get(entry.slug) });
+  const headline = headlineForUseCase({
+    leaderboard,
+    board: releaseBoards(detail.release_id)?.get(entry.slug),
+    singleTestStudies: singleTestStudyCount(leaderboard, lookup),
+  });
   const board = headline.board;
   // The established pre-machine-learning method newer methods must beat (a reviewed claim; older releases have none).
   const baseline = entry.baseline;
@@ -206,6 +211,7 @@ export default function UseCasePage({ params }: { params: Params }) {
         </section>}
         {leaderboard.rows.length > 0 && <section id="ranking" className={styles.section}>
           <h2>{heading("ranking")}</h2>
+          {headline.singleTest && <GeoTakeaway data={headline.singleTest} testId="use-case-single-test-takeaway" />}
           <UnifiedLeaderboard
             boards={[prepareLeaderboardForClient(pageLeaderboard)]}
             showCategorySwitcher={false}

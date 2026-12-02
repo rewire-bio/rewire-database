@@ -22,6 +22,7 @@ import { contestedList } from "@/lib/discrepancies";
 import { HOME_NOTICE } from "@/lib/home-notice";
 import contested from "@/components/catalogue/Contested.module.css";
 import { releaseBoards, releaseBoardsFile } from "@/lib/use-case-boards";
+import { singleTestStudyCount } from "@/lib/single-test-studies";
 import { homeReach, reachFromBoardsFile } from "@/lib/model-reach";
 import { ModelReachMatrix } from "@/components/catalogue/ModelReach";
 
@@ -73,7 +74,11 @@ export default function BenchmarksPage() {
   const boards = homeLeaderboards();
   // Each card leads with the use case's ranking across studies (lib/use-case-headline.ts).
   const orders = releaseBoards(catalogue.release_id);
-  const headlines = boards.map((leaderboard) => headlineForUseCase({ leaderboard, board: orders?.get(leaderboard.use_case_slug) }));
+  const headlines = boards.map((leaderboard) => headlineForUseCase({
+    leaderboard,
+    board: orders?.get(leaderboard.use_case_slug),
+    singleTestStudies: singleTestStudyCount(leaderboard, (id) => query.record(id) ?? null),
+  }));
   const fullReach = reachFromBoardsFile(releaseBoardsFile(catalogue.release_id), (id) => query.record(id)?.kind ?? null);
   const topReach = homeReach(fullReach.rows, fullReach.columns, 8);
 
@@ -165,7 +170,7 @@ export default function BenchmarksPage() {
           />
           <h3>{SINGLE_TEST_HEADING}</h3>
           <p className={styles.sectionIntro}>
-            Each tab ranks models on one test of a use case, from one study&apos;s published results in this release. A tab marked Proxy ranks on a test that reviewers judged a proxy for the use case, not a direct test of it. Open a row for its source, review status and baseline.
+            Each tab ranks models on one test of a use case, from the published results in this release. A tab marked Proxy ranks on a test that reviewers judged a proxy for the use case, not a direct test of it. Open a row for its source, review status and baseline.
           </p>
           <UnifiedLeaderboard
             boards={boards}

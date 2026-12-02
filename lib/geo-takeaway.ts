@@ -37,6 +37,8 @@ export interface GeoTakeawayData {
   title: string;
   primaryStatement: string;
   secondaryStatement?: string;
+  /** The primary statement as separate sentences, one per item, when it covers several use cases. */
+  statements?: string[];
   highlights?: GeoHighlightItem[];
   triple?: GeoTakeawayTriple;
 }

@@ -10,7 +10,10 @@ import { protocolLabel, REVIEW_STATUS_LABELS, type LeaderboardResult } from "./u
 import { ORIGIN_DESCRIPTIONS, ORIGIN_NOT_RECORDED_DESCRIPTION } from "./result-origin";
 import { leadStatement } from "./geo-takeaway";
 import type { Board } from "./boards";
-import { ORDER_HEADING, SINGLE_TEST_HEADING, headlineSentence, placesText, headlineForUseCase, type UseCaseHeadline } from "./use-case-headline";
+import {
+  MAX_NAMED, ORDER_HEADING, SINGLE_TEST_HEADING, headlineForUseCase, headlineSentence, noOrderReason, placesText, singleTestNote, type UseCaseHeadline,
+} from "./use-case-headline";
+import { singleTestStudyCount, type RecordLookup } from "./single-test-studies";
 import {
   SITE,
   pluginCommands,
@@ -27,12 +30,27 @@ import {
 export type Orders = ReadonlyMap<string, Board> | null | undefined;
 
 /** Each use case with either ranking, its ranking across studies first (lib/use-case-headline.ts). */
-const headlines = (leaderboards: readonly LeaderboardResult[], orders: Orders): UseCaseHeadline[] =>
-  leaderboards.map((leaderboard) => headlineForUseCase({ leaderboard, board: orders?.get(leaderboard.use_case_slug) })).filter((h) => h.lead !== "none");
+const headlineOf = (leaderboard: LeaderboardResult, orders: Orders, record?: RecordLookup): UseCaseHeadline =>
+  headlineForUseCase({
+    leaderboard,
+    board: orders?.get(leaderboard.use_case_slug),
+    singleTestStudies: record && leaderboard.rows.length ? singleTestStudyCount(leaderboard, record) : undefined,
+  });
+const headlines = (leaderboards: readonly LeaderboardResult[], orders: Orders, record?: RecordLookup): UseCaseHeadline[] =>
+  leaderboards.map((leaderboard) => headlineOf(leaderboard, orders, record)).filter((h) => h.lead !== "none");
 const orderApi = (slug: string) => `${SITE}/api/v1/use-cases/${slug}/order/`;
-/** "10 models ranked from 10 studies; top rows Pangolin (1 to 5), AlphaGenome (1 to 8), SpliceAI (1 to 5)" */
-const orderTop = (board: Board) =>
-  `${board.rows.length} models ranked from ${board.counts.studies} studies; top rows ${board.rows.slice(0, 3).map((r) => `${r.name} (${placesText(r.positions)})`).join(", ")}`;
+const rowText = (r: Board["rows"][number]) => `${r.name} (${placesText(r.positions)})`;
+/**
+ * "10 models ranked from 10 studies; no single model is first: Pangolin (1 to 5), AlphaGenome (1 to 8),
+ * SpliceAI (1 to 5) and 2 others", or the top rows when one model alone could be first.
+ */
+const orderTop = (h: UseCaseHeadline) => {
+  const board = h.board!;
+  const counts = `${board.rows.length} models ranked from ${board.counts.studies} studies`;
+  if (h.leaders.length < 2) return `${counts}; top rows ${board.rows.slice(0, 3).map(rowText).join(", ")}`;
+  const rest = h.leaders.length - MAX_NAMED;
+  return `${counts}; no single model is first: ${h.leaders.slice(0, MAX_NAMED).map(rowText).join(", ")}${rest > 0 ? ` and ${rest} ${rest === 1 ? "other" : "others"}` : ""}`;
+};
 const singleTestLine = (b: LeaderboardResult) =>
   `${b.rows.length} tools ranked on ${protocolLabel(b.protocol!)} (${b.protocol!.metric_label}, ${b.protocol!.direction} is better)${b.protocol!.relevance === "proxy" ? ", a proxy protocol" : ""}`;
 const resultUrl = (id: string) => `${SITE}/database/result/${encodeURIComponent(id)}/`;
@@ -41,17 +59,17 @@ const cell = (text: string) => text.replace(/\|/g, "\\|").replace(/\s+/g, " ");
 /**
  * 1. Generates concise index conforming strictly to llmstxt.org specification.
  */
-export function generateLlmsTxt(releaseId: string, allLeaderboards: readonly LeaderboardResult[] = [], orders?: Orders): string {
-  const leaderboards = headlines(allLeaderboards, orders);
+export function generateLlmsTxt(releaseId: string, allLeaderboards: readonly LeaderboardResult[] = [], orders?: Orders, record?: RecordLookup): string {
+  const leaderboards = headlines(allLeaderboards, orders, record);
   return `# Biological model benchmark database
 
-> Reviewed published results for DNA, RNA, protein and cell models, with sources, review status and run recipes. Every figure links to the published source it was taken from. Each use case leads with a ranking across studies: models ordered from the side-by-side comparisons inside every published study that compared them, with the range of places those comparisons support. A second ranking shows one study's result on one test.
+> Reviewed published results for DNA, RNA, protein and cell models, with sources, review status and run recipes. Every figure links to the published source it was taken from. Each use case leads with a ranking across studies: models ordered from the side-by-side comparisons inside every published study that compared them, with the range of places those comparisons support. A second ranking shows the results of one test.
 
 Release ${releaseId}. Site: ${SITE}/
 
 ${leaderboards.length ? `## Use-case leaderboards
-${leaderboards.map(({ leaderboard: b, board }) => `- [${b.use_case_title}](${SITE}${b.use_case_href}): ${[
-    board ? `${ORDER_HEADING}: ${orderTop(board)} (${orderApi(b.use_case_slug)}).` : `${ORDER_HEADING}: none.`,
+${leaderboards.map((h) => ({ h, b: h.leaderboard })).map(({ h, b }) => `- [${b.use_case_title}](${SITE}${b.use_case_href}): ${[
+    h.board ? `${ORDER_HEADING}: ${orderTop(h)} (${orderApi(b.use_case_slug)}).` : `${ORDER_HEADING}: ${noOrderReason(orders?.get(b.use_case_slug)).replace(/^There is no ranking across studies for this use case/, "none")}`,
     b.rows.length ? `${SINGLE_TEST_HEADING}: ${singleTestLine(b)}.` : "",
   ].filter(Boolean).join(" ")}`).join("\n")}
 
@@ -73,7 +91,7 @@ ${leaderboards.length ? `## Key Benchmark Quick Facts
 Each line says which models could be first in the use case's ranking across studies, then the best reported value on the one test its single-test ranking uses, with the result record it comes from.
 ${leaderboards.map((h) => `- ${h.title}: ${[
     h.board ? `${ORDER_HEADING}: ${headlineSentence(h).replace(`For "${h.title}", `, "")}` : "",
-    h.leaderboard.rows.length ? `${SINGLE_TEST_HEADING}: ${leadStatement(h.leaderboard)} (${resultUrl(h.leaderboard.rows[0].source_record_id)}).` : "",
+    h.leaderboard.rows.length ? `${SINGLE_TEST_HEADING}: ${leadStatement(h.leaderboard)} (${resultUrl(h.leaderboard.rows[0].source_record_id)}). ${singleTestNote(h.singleTestStudies)}` : "",
   ].filter(Boolean).join(" ")}`).join("\n")}
 
 ` : ""}## Connect your agent
@@ -127,10 +145,10 @@ ${discrepancyQueries.map((q) => `  - ${q.name}: ${q.params}. Returns ${q.returns
 /**
  * 2. Generates companion full knowledge base (/llms-full.txt) with complete ranking tables.
  */
-export function generateLlmsFullText(releaseId: string, leaderboards: readonly LeaderboardResult[] = [], orders?: Orders): string {
+export function generateLlmsFullText(releaseId: string, leaderboards: readonly LeaderboardResult[] = [], orders?: Orders, record?: RecordLookup): string {
   let out = `# Rewire.bio Biological AI Benchmark Database: Full Knowledge Base
 
-> Two rankings per use case, built from the published results in this release. The ranking across studies comes first: models ordered from the side-by-side comparisons inside every study that compared them, each with the range of places those comparisons support. The ranking on one test follows: one protocol (one benchmark and metric) from one study; its values are never compared across protocols. Every value links to its result record.
+> Two rankings per use case, built from the published results in this release. The ranking across studies comes first: models ordered from the side-by-side comparisons inside every study that compared them, each with the range of places those comparisons support. The ranking on one test follows: one protocol (one benchmark and metric); its values are never compared across protocols. Every value links to its result record.
 
 Release: ${releaseId}
 Site: ${SITE}/
@@ -142,21 +160,21 @@ Specification: https://llmstxt.org
   for (const leaderboard of leaderboards) {
     out += `\n## Use Case: ${leaderboard.use_case_title}\n`;
     out += `Page: ${SITE}${leaderboard.use_case_href}\n`;
-    const headline = headlineForUseCase({ leaderboard, board: orders?.get(leaderboard.use_case_slug) });
+    const headline = headlineOf(leaderboard, orders, record);
     if (headline.board) {
       const board = headline.board;
       out += `\n### ${ORDER_HEADING}\n${headlineSentence(headline)}\nAs JSON: ${orderApi(leaderboard.use_case_slug)}\n`;
       out += `\n| Position | Model | Studies | Comparisons | Basis |\n| :--- | :--- | :---: | :---: | :--- |\n`;
       for (const row of board.rows)
         out += `| ${placesText(row.positions)} | ${cell(row.name)} | ${Object.keys(row.studies).length} | ${row.comparisons} | ${row.basis} |\n`;
-    } else if (headline.noOrder) {
-      out += `\n### ${ORDER_HEADING}\n${headline.noOrder}\n`;
+    } else {
+      out += `\n### ${ORDER_HEADING}\n${noOrderReason(orders?.get(leaderboard.use_case_slug))}\n`;
     }
     if (!leaderboard.protocol || !leaderboard.rows.length) {
       out += `\n### ${SINGLE_TEST_HEADING}\nNo ranking. ${leaderboard.empty_reason ?? ""}\n\n---\n`;
       continue;
     }
-    out += `\n### ${SINGLE_TEST_HEADING}\n`;
+    out += `\n### ${SINGLE_TEST_HEADING}\n${singleTestNote(headline.singleTestStudies)}\n`;
     const protocol = leaderboard.protocol;
     out += `Protocol: ${protocolLabel(protocol)}${protocol.relevance === "proxy" ? " (judged a proxy for this use case)" : ""}\n`;
     out += `Metric: ${protocol.metric_label} (${protocol.direction === "higher" ? "higher is better" : "lower is better"})\n`;
@@ -193,8 +211,8 @@ ${Object.entries(ORIGIN_DESCRIPTIONS).map(([origin, description]) => `   - \`${o
 /**
  * 3. Generates autonomous scientific agent specifications (/agents.md).
  */
-export function generateAgentsMd(releaseId: string, allLeaderboards: readonly LeaderboardResult[] = [], orders?: Orders): string {
-  const leaderboards = headlines(allLeaderboards, orders);
+export function generateAgentsMd(releaseId: string, allLeaderboards: readonly LeaderboardResult[] = [], orders?: Orders, record?: RecordLookup): string {
+  const leaderboards = headlines(allLeaderboards, orders, record);
   return `# Rewire.bio Autonomous Scientific Agent Protocol Specification
 
 > Machine-readable query schemas, operational constraint filters, and tRPC/MCP protocols for autonomous bioinformatic agents.
@@ -206,9 +224,9 @@ Site: ${SITE}/
 Rewire.bio is an independent database of published benchmark results for biological AI models. Agents use it to find which results exist for a use case, where they come from, how a use case's models rank across the studies that compared them and on one test, and where studies disagree.
 
 ## 2. Use-case leaderboards
-Each use case leads with its ranking across studies, from the side-by-side comparisons inside every study that compared the models. A second ranking ranks it on one protocol from one study. Use cases are identified by slug:
-${leaderboards.length ? leaderboards.map(({ leaderboard: b, board }) => `- \`${b.use_case_slug}\`: ${[
-    board ? `${ORDER_HEADING}: ${orderTop(board)}` : `${ORDER_HEADING}: none`,
+Each use case leads with its ranking across studies, from the side-by-side comparisons inside every study that compared the models. A second ranking ranks it on one protocol. Use cases are identified by slug:
+${leaderboards.length ? leaderboards.map((h) => ({ h, b: h.leaderboard })).map(({ h, b }) => `- \`${b.use_case_slug}\`: ${[
+    h.board ? `${ORDER_HEADING}: ${orderTop(h)}` : `${ORDER_HEADING}: ${noOrderReason(orders?.get(b.use_case_slug)).replace(/^There is no ranking across studies for this use case/, "none").replace(/\.$/, "")}`,
     b.rows.length ? `${SINGLE_TEST_HEADING}: ${protocolLabel(b.protocol!)} (Metric: ${b.protocol!.metric_label}, ${b.protocol!.direction} is better), ${b.rows.length} tools ranked` : "",
   ].filter(Boolean).join("; ")}`).join("\n") : "- No use case has a ranking in this release."}
 

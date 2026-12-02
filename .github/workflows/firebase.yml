@@ -599,6 +599,26 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_PUBLIC_ORIGIN: ${{ vars.CLOUDFLARE_PUBLIC_ORIGIN }}
           LIVE_ACCEPTANCE: ${{ inputs.adopted && 'core' || '' }}
+      # A new revision starts cold and a new data release empties the edge cache, so the first
+      # requests after a deploy can take longer than the browser test allows. Ask for the pages
+      # the test opens until each answers quickly, then run the test. A page that never answers
+      # in time still fails here, with the timings printed.
+      - name: Wait for the deployed site to answer quickly
+        if: steps.final-preflight.outputs.publish == 'true'
+        run: |
+          for path in "/" "/?kind=benchmark" "/use-cases/" "/api/v1/"; do
+            ok=0
+            for attempt in $(seq 1 18); do
+              result=$(curl -s -o /dev/null -w '%{http_code} %{time_total}' --max-time 30 "$SMOKE_ORIGIN$path" || echo "000 30")
+              code=${result%% *}; seconds=${result##* }
+              echo "$path attempt $attempt: HTTP $code in ${seconds}s"
+              if [ "$code" = 200 ] && awk "BEGIN{exit !($seconds < 5)}"; then ok=1; break; fi
+              sleep 10
+            done
+            if [ "$ok" != 1 ]; then echo "::error::$path did not answer within 5 seconds after 18 attempts"; exit 1; fi
+          done
+        env:
+          SMOKE_ORIGIN: ${{ vars.CLOUDFLARE_PUBLIC_ORIGIN || 'https://benchmarks.rewirebio.io' }}
       - name: Browser smoke test of the public website
         if: steps.final-preflight.outputs.publish == 'true'
         run: |

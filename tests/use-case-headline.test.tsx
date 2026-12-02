@@ -99,10 +99,10 @@ describe("which ranking leads a use case", () => {
 
   it("says one study's result only when the results come from one study, and otherwise how many", () => {
     expect(singleTestNote(1)).toBe("This is one study's result on one test.");
-    expect(singleTestNote(2)).toBe("These are results from 2 studies on one test.");
+    expect(singleTestNote(2)).toBe("These are results on one test, from more than one source.");
     expect(singleTestNote()).toBe("These are results on one test.");
-    expect(headline(null, VARIANT_BOARD, 2).takeaway.primaryStatement).toMatch(/These are results from 2 studies on one test\.$/);
-    expect(headline(null, VARIANT_BOARD, 2).singleTest!.secondaryStatement).toMatch(/^These are results from 2 studies on one test\. /);
+    expect(headline(null, VARIANT_BOARD, 2).takeaway.primaryStatement).toMatch(/These are results on one test, from more than one source\.$/);
+    expect(headline(null, VARIANT_BOARD, 2).singleTest!.secondaryStatement).toMatch(/^These are results on one test, from more than one source\. /);
   });
 
   it("falls back to the single-test ranking with no board, and has no ranking at all without either", () => {
@@ -179,6 +179,6 @@ describe("homepage cards", () => {
     expect(card.rows).toBeUndefined();
     expect(card.value).toBe("Alpha");
     expect(card.subtext).toBe("One study's result on one test: Spearman 0.600");
-    expect(homepageTakeaway([headline(null, VARIANT_BOARD, 2)]).highlights![0].subtext).toBe("Results from 2 studies on one test: Spearman 0.600");
+    expect(homepageTakeaway([headline(null, VARIANT_BOARD, 2)]).highlights![0].subtext).toBe("Results on one test, from more than one source: Spearman 0.600");
   });
 });

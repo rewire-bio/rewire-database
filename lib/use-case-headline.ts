@@ -17,10 +17,14 @@ export const ORDER_HEADING = "Ranking across studies";
 /** Heading of the single-test ranking wherever it follows the ranking across studies, or stands alone. */
 export const SINGLE_TEST_HEADING = "Ranking on one test";
 
-/** What a single-test ranking rests on, given how many studies its results come from (lib/single-test-studies.ts). */
+/**
+ * What a single-test ranking rests on. The count (lib/single-test-studies.ts) is only trusted when
+ * it is one: it treats a source with no DOI and no companion link as a study of its own, so a larger
+ * number can overstate how many studies there are and disagree with the count the release gives.
+ */
 export function singleTestNote(studies?: number): string {
   if (studies === 1) return "This is one study's result on one test.";
-  if (studies && studies > 1) return `These are results from ${studies} studies on one test.`;
+  if (studies && studies > 1) return "These are results on one test, from more than one source.";
   return "These are results on one test.";
 }
 /** A tie at the top names at most this many models; the rest are counted. */
@@ -72,7 +76,7 @@ export function positionsLabel(positions: BoardRow["positions"]): string {
 /** A short label for a single-test value: "One study's result on one test". */
 export function singleTestLabel(studies?: number): string {
   if (studies === 1) return "One study's result on one test";
-  if (studies && studies > 1) return `Results from ${studies} studies on one test`;
+  if (studies && studies > 1) return "Results on one test, from more than one source";
   return "Result on one test";
 }
 

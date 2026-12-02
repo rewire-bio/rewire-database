@@ -1,0 +1,22 @@
+[
+  "/",
+  "/use-cases/",
+  "/models/reach/",
+  "/contested/",
+  "/agents/",
+  "/llms.txt",
+  "/agents.md",
+  "/use-cases/splicing-follow-up/",
+  "/use-cases/missense-pp3-bp4-calibrated-evidence/",
+  "/use-cases/regulatory-variant-gene-follow-up/",
+  "/use-cases/genetic-perturbation-response/",
+  "/use-cases/cnv-detection-characterisation/",
+  "/use-cases/rhodopsin-wavelength-transfer/",
+  "/use-cases/utr-translation-baselines/",
+  "/use-cases/de-novo-binder-design/",
+  "/use-cases/rare-disease-candidate-ranking/",
+  "/use-cases/single-cell-data-integration/",
+  "/database/model/discovery-model-alphafold-3/",
+  "/database/benchmark/discovery-benchmark-atom3d/",
+  "/database/protocol/gfm-guides-20261014-evo2-brixi2026-protocol-splicevardb-both-snv/"
+]

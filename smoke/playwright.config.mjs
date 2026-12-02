@@ -13,7 +13,9 @@ export default defineConfig({
   timeout: 120_000,
   expect: { timeout: 15_000 },
   workers: 1,
-  retries: 0,
+  // One retry: this runs against the live site straight after a deploy. A real fault fails twice;
+  // a slow first request does not. A run that passed on retry says so in its report.
+  retries: 1,
   reporter: 'list',
   outputDir: '../scratch/browser-smoke',
   use: {

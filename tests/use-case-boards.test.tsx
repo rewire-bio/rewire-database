@@ -133,6 +133,12 @@ describe("order across studies", () => {
     expect(text(notRanked)).toContain("Not ranked (34 models)");
     expect(text(notRanked)).toContain("AlphaGenome Variant Impact (AVI): compared in one study only");
     expect(text(notRanked)).toContain("DNABERT-2 (Acceptor classification): not a model record");
+    const withDisconnected = boardOf("splicing-follow-up");
+    withDisconnected.not_ranked = [
+      ...withDisconnected.not_ranked,
+      { model_id: "isolated", name: "Isolated model", reason: "not compared with the main group", study_ids: ["s1"] },
+    ];
+    expect(text(render(withDisconnected))).toContain("Isolated model: not compared with the main group of models");
   });
   it("states the board's summary and what the order is not", () => {
     const words = text(render(boardOf("splicing-follow-up")));
@@ -148,7 +154,8 @@ describe("order across studies", () => {
     expect(html).not.toContain("Show all");
     expect(text(html.split("<tr>")[2])).toMatch(/^1 to 22 GEMME 99% 96% to 100%/);
     const notRanked = text(html.slice(html.indexOf('data-testid="use-case-board-not-ranked"')));
-    expect(notRanked).toMatch(/: not compared with the main group of models/);
+    expect(notRanked).toContain("Not ranked (123 models)");
+    expect(notRanked).toContain("Showing the first 20 of 123 entries. 103 more are not listed here.");
   });
 });
 

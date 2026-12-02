@@ -1,3 +1,4 @@
+import { COLLAPSE_THRESHOLD, COLLAPSE_TOP_COUNT } from "./use-case-collapse";
 import { statusText } from "@/lib/record-status";
 import { DERIVED_LABEL, resultDerivation } from "./derivation";
 import { catalogueText } from "./catalogue-text";
@@ -286,6 +287,7 @@ export interface LeaderboardItemListOptions {
   name: string;
   description: string;
   rows: readonly LeaderboardItemRowInput[];
+  totalItems?: number;
   url?: string;
   baseUrl?: string;
 }
@@ -327,10 +329,13 @@ export function generateLeaderboardItemListJsonLd({
   name,
   description,
   rows,
+  totalItems,
   url,
   baseUrl = DEFAULT_ORIGIN,
 }: LeaderboardItemListOptions): SchemaItemList {
-  const itemListElement: SchemaListItem[] = rows.map((row, index) => {
+  const numberOfItems = totalItems ?? rows.length;
+  const listedRows = numberOfItems > COLLAPSE_THRESHOLD ? rows.slice(0, COLLAPSE_TOP_COUNT) : rows;
+  const itemListElement: SchemaListItem[] = listedRows.map((row, index) => {
     const canonicalUrl = `${baseUrl}${row.model_href ?? `/database/configuration/${encodeURIComponent(row.model_id)}/`}`;
 
     const appItem: SchemaSoftwareApplicationItem = {
@@ -375,7 +380,7 @@ export function generateLeaderboardItemListJsonLd({
     "@type": "ItemList",
     name,
     description,
-    numberOfItems: rows.length,
+    numberOfItems,
     itemListElement,
   };
 

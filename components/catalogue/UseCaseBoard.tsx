@@ -10,18 +10,14 @@ import {
   type Board,
   type BoardRow,
 } from "@/lib/use-case-boards";
-import {
-  COLLAPSE_RULE_SENTENCE,
-  partitionBoardNotRanked,
-  releaseRecordsDownloadHref,
-} from "@/lib/use-case-collapse";
+import { collapseLongList } from "@/lib/use-case-collapse";
+import { CollapsedListNotice } from "./CollapsedListNotice";
 import styles from "./UseCases.module.css";
 import chart from "./comparison.module.css";
 
 type Lookup = (id: string) => CatalogueRecord | null;
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
-const INLINE_STUDIES_LIMIT = 20;
 
 function RecordName({ id, name, record, returnTo }: { id: string; name: string; record: Lookup; returnTo: string }) {
   const found = record(id);
@@ -50,48 +46,43 @@ function StrengthBar({ row }: { row: BoardRow }) {
   );
 }
 
-function StudyEntry({ study, record, suffix }: { study: Board["studies"][string]; record: Lookup; suffix?: string }) {
-  return (
-    <>
-      {study.source_ids.map((sourceId, i) => {
-        const source = record(sourceId);
-        return (
-          <span key={sourceId}>
-            {i > 0 && ", "}
-            {source ? <a href={recordHref(source)}>{catalogueText(source.name)}</a> : <code>{sourceId}</code>}
-          </span>
-        );
-      })}
-      {study.dois.map((doi) => (
-        <span key={doi}>
-          {" · "}
-          <a href={`https://doi.org/${doi}`}>doi:{doi}</a>
-        </span>
-      ))}
-      {suffix && <span className={styles.muted}> {suffix}</span>}
-    </>
-  );
-}
-
-function Studies({ row, board, record, inline }: { row: BoardRow; board: Board; record: Lookup; inline: boolean }) {
+function Studies({ row, board, record }: { row: BoardRow; board: Board; record: Lookup }) {
   const studies = Object.entries(row.studies).sort(([, a], [, b]) => b - a);
-  const summaryText = `${plural(studies.length, "study", "studies")}, ${plural(row.opponents, "opponent")}, ${plural(row.comparisons, "comparison")}`;
-  if (!inline) return <span className={styles.muted}>{summaryText}</span>;
   return (
     <details className={styles.boardStudies}>
-      <summary>{summaryText}</summary>
+      <summary>
+        {plural(studies.length, "study", "studies")}, {plural(row.opponents, "opponent")}, {plural(row.comparisons, "comparison")}
+      </summary>
       <ul>
-        {studies.map(([id, comparisons]) => (
-          <li key={id}>
-            <StudyEntry study={board.studies[id]} record={record} suffix={`(${plural(comparisons, "comparison")})`} />
-          </li>
-        ))}
+        {studies.map(([id, comparisons]) => {
+          const study = board.studies[id];
+          return (
+            <li key={id}>
+              {study.source_ids.map((sourceId, i) => {
+                const source = record(sourceId);
+                return (
+                  <span key={sourceId}>
+                    {i > 0 && ", "}
+                    {source ? <a href={recordHref(source)}>{catalogueText(source.name)}</a> : <code>{sourceId}</code>}
+                  </span>
+                );
+              })}
+              {study.dois.map((doi) => (
+                <span key={doi}>
+                  {" · "}
+                  <a href={`https://doi.org/${doi}`}>doi:{doi}</a>
+                </span>
+              ))}
+              <span className={styles.muted}> ({plural(comparisons, "comparison")})</span>
+            </li>
+          );
+        })}
       </ul>
     </details>
   );
 }
 
-function Row({ row, board, record, returnTo, inlineStudies }: { row: BoardRow; board: Board; record: Lookup; returnTo: string; inlineStudies: boolean }) {
+function Row({ row, board, record, returnTo }: { row: BoardRow; board: Board; record: Lookup; returnTo: string }) {
   return (
     <tr>
       <td className={styles.score}>{positionText(row.positions)}</td>
@@ -102,7 +93,7 @@ function Row({ row, board, record, returnTo, inlineStudies }: { row: BoardRow; b
         <StrengthBar row={row} />
       </td>
       <td>
-        <Studies row={row} board={board} record={record} inline={inlineStudies} />
+        <Studies row={row} board={board} record={record} />
       </td>
       <td>{row.basis === "mostly one study" ? <strong>{BASIS_TEXT[row.basis]}</strong> : BASIS_TEXT[row.basis]}</td>
     </tr>
@@ -110,13 +101,9 @@ function Row({ row, board, record, returnTo, inlineStudies }: { row: BoardRow; b
 }
 
 /** The order across studies for one use case. The page renders it only for a board with two or more rows. */
-export function UseCaseBoard({ board, record, returnTo, baselineIds = [] }: { board: Board; record: Lookup; returnTo: string; baselineIds?: readonly string[] }) {
+export function UseCaseBoard({ board, record, returnTo }: { board: Board; record: Lookup; returnTo: string }) {
   const { counts } = board;
-  const inlineStudies = board.rows.length <= INLINE_STUDIES_LIMIT;
-  const rankedStudyIds = inlineStudies
-    ? []
-    : [...new Set(board.rows.flatMap((row) => Object.keys(row.studies)))];
-  const { shown: shownNotRanked, collapsedCount } = partitionBoardNotRanked(board.not_ranked, baselineIds);
+  const { shown: shownNotRanked, notice: notRankedNotice } = collapseLongList(board.not_ranked);
   return (
     <div className={styles.board} data-testid="use-case-board">
       <p>
@@ -142,7 +129,7 @@ export function UseCaseBoard({ board, record, returnTo, baselineIds = [] }: { bo
           </thead>
           <tbody>
             {board.rows.map((item) => (
-              <Row key={item.model_id} row={item} board={board} record={record} returnTo={returnTo} inlineStudies={inlineStudies} />
+              <Row key={item.model_id} row={item} board={board} record={record} returnTo={returnTo} />
             ))}
           </tbody>
         </table>
@@ -153,35 +140,23 @@ export function UseCaseBoard({ board, record, returnTo, baselineIds = [] }: { bo
         scored it and another model on the same test. Basis says Mostly one study when one study gives 80 percent or
         more of its comparisons.
       </p>
-      {rankedStudyIds.length > 0 && (
-        <details className={styles.disclosure} data-testid="use-case-board-studies">
-          <summary>Studies included ({plural(rankedStudyIds.length, "study", "studies")})</summary>
+      {board.not_ranked.length > 0 && (
+        <details className={styles.disclosure} data-testid="use-case-board-not-ranked">
+          <summary>Not ranked ({plural(board.not_ranked.length, "model")})</summary>
           <ul>
-            {rankedStudyIds.map((id) => (
-              <li key={id}>
-                <StudyEntry study={board.studies[id]} record={record} />
+            {shownNotRanked.map((item) => (
+              <li key={item.model_id}>
+                <RecordName id={item.model_id} name={item.name} record={record} returnTo={returnTo} />: {REASON_TEXT[item.reason]}
               </li>
             ))}
           </ul>
-        </details>
-      )}
-      {board.not_ranked.length > 0 && (
-        <details className={styles.disclosure} data-testid="use-case-board-not-ranked">
-          <summary>Not ranked ({collapsedCount > 0 ? `${board.not_ranked.length.toLocaleString("en-US")} entries` : plural(board.not_ranked.length, "model")})</summary>
-          {collapsedCount > 0 && (
-            <p className={styles.muted} data-testid="use-case-board-collapsed-non-model">
-              {collapsedCount.toLocaleString("en-US")} entries with no model record are omitted from this list. {COLLAPSE_RULE_SENTENCE}{" "}
-              <a href={releaseRecordsDownloadHref(board.release_id)}>Download release records (JSONL) (gzip)</a>.
-            </p>
-          )}
-          {shownNotRanked.length > 0 && (
-            <ul>
-              {shownNotRanked.map((item) => (
-                <li key={item.model_id}>
-                  <RecordName id={item.model_id} name={item.name} record={record} returnTo={returnTo} />: {REASON_TEXT[item.reason]}
-                </li>
-              ))}
-            </ul>
+          {notRankedNotice && (
+            <CollapsedListNotice
+              notice={notRankedNotice}
+              as="p"
+              className={styles.muted}
+              testId="use-case-board-collapsed"
+            />
           )}
         </details>
       )}

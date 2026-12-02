@@ -1,284 +1,234 @@
-import { downloadHref } from "@/lib/downloads";
 import { contestingFindings, type DiscrepancySummary, type ResultContest } from "@/lib/discrepancy-helpers";
 import { recordHref } from "@/lib/omics";
 import {
-  isBaselineRow,
-  type ComparedTool,
   type Comparison,
+  type ComparisonCell,
   type ComparisonRow,
+  type ShownValue,
 } from "@/lib/use-case-comparisons";
-import type { LeaderboardResult, UnrankedModel } from "@/lib/use-case-leaderboard";
-import type { NotRanked } from "@/lib/use-case-boards";
+import {
+  boardStats,
+  type BoardStats,
+  type LeaderboardResult,
+} from "@/lib/use-case-leaderboard";
+import type { NotRanked } from "@/lib/boards";
 import type { CatalogueRecord } from "@/shared/omics/catalogue-query";
 
-/** More than this many unranked entries without a model record are collapsed to a count and link. */
-export const NON_MODEL_COLLAPSE_THRESHOLD = 20;
+/** Lists with more than this many entries collapse beyond the top entries and database models. */
+export const COLLAPSE_THRESHOLD = 100;
+/** Number of top-ranked (or leading) entries kept when a list collapses. */
+export const COLLAPSE_TOP_COUNT = 20;
 
-/** Plain-language summary shown on the page whenever entries are collapsed. */
-export const COLLAPSE_RULE_SENTENCE =
-  "When a comparison or list has more than 20 unranked entries without a model record, those entries are shown as a count with a link to the full data, while model records, scored baselines and ranked entries stay listed.";
-
-const TOOL_KINDS = new Set(["model", "method", "pipeline", "service"]);
-
-export type CollapsedNonModel = {
-  count: number;
-  href: string;
-  linkLabel: string;
-};
-
-export type DisplayComparison = Comparison & {
-  collapsedNonModel?: CollapsedNonModel;
-};
-
-export type DisplayLeaderboard = LeaderboardResult & {
-  collapsedNonModel?: CollapsedNonModel;
-  collapsedUnrankedNonModel?: CollapsedNonModel;
-  sourcesCount?: number;
-};
+const MODEL_KINDS = new Set(["model", "method", "pipeline"]);
+const MODEL_HREF_PREFIXES = ["/database/model/", "/database/method/", "/database/pipeline/"] as const;
 
 export type RecordLookup = (id: string) => CatalogueRecord | null;
 
-/** Whether a configuration or row belongs to a catalogue model, method, pipeline or service record. */
-export function hasModelRecord(
-  row: { id: string; parentId: string | null },
+export type CollapsedListNoticeData = {
+  shownCount: number;
+  totalCount: number;
+  topCount: number;
+  ranked: boolean;
+  includesLinkedModels: boolean;
+  href?: string;
+};
+
+export type CollapseResult<T> = {
+  shown: T[];
+  collapsedCount: number;
+  totalCount: number;
+  notice?: CollapsedListNoticeData;
+};
+
+export type ClientProtocol = Pick<CatalogueRecord, "id" | "kind" | "name">;
+
+export type DisplayComparison = Comparison & {
+  collapsed?: CollapsedListNoticeData;
+};
+
+export type PreparedSecondaryValue =
+  | (ShownValue & { label: string })
+  | { text: string; missing?: boolean; ref: number };
+
+export type PreparedComparisonCell = Omit<ComparisonCell, "secondary"> & {
+  secondary: PreparedSecondaryValue[];
+};
+
+export type PreparedComparisonRow = Omit<ComparisonRow, "cells"> & {
+  cells: PreparedComparisonCell[];
+};
+
+export type PreparedComparison = Omit<DisplayComparison, "rows" | "protocols"> & {
+  protocols: ClientProtocol[];
+  rows: PreparedComparisonRow[];
+  secondaryDict?: { label: string; title?: string }[];
+  contestedByRow?: Record<string, Pick<DiscrepancySummary, "id" | "summary">[]>;
+};
+
+export type DisplayLeaderboard = LeaderboardResult & {
+  collapsed?: CollapsedListNoticeData;
+  collapsedUnranked?: CollapsedListNoticeData;
+  stats?: BoardStats;
+};
+
+/** Whether an entry is linked to a model, method or pipeline record in the database. */
+export function isLinkedToModel(
+  entry: { id: string; parentId?: string | null; href?: string },
   lookup: RecordLookup = () => null,
 ): boolean {
-  if (row.parentId) {
-    const parent = lookup(row.parentId);
-    return parent ? TOOL_KINDS.has(parent.kind) : true;
+  const parent = entry.parentId ? lookup(entry.parentId) : null;
+  if (parent) return MODEL_KINDS.has(parent.kind);
+  const self = lookup(entry.id);
+  if (self) return MODEL_KINDS.has(self.kind);
+  if (entry.href) {
+    return MODEL_HREF_PREFIXES.some((prefix) => entry.href!.startsWith(prefix));
   }
-  const self = lookup(row.id);
-  return self ? TOOL_KINDS.has(self.kind) : false;
-}
-
-function isKeepableEntry(
-  id: string,
-  parentId: string | null,
-  lookup: RecordLookup,
-  baselineSet: ReadonlySet<string>,
-  rankedIds: ReadonlySet<string>,
-): boolean {
-  if (baselineSet.has(id) || (parentId !== null && baselineSet.has(parentId))) return true;
-  if (rankedIds.has(id) || (parentId !== null && rankedIds.has(parentId))) return true;
-  return hasModelRecord({ id, parentId }, lookup);
-}
-
-export function releaseRecordsDownloadHref(releaseId: string): string {
-  return downloadHref(`/omics/releases/${releaseId}/records.jsonl`);
-}
-
-function comparisonDataLink(
-  comparison: Comparison,
-  releaseId: string,
-  returnTo?: string,
-): { href: string; linkLabel: string } {
-  const protocol = comparison.protocols[0];
-  if (protocol) {
-    const suffix = returnTo ? `?return_to=${encodeURIComponent(returnTo)}` : "";
-    return {
-      href: `${recordHref(protocol)}${suffix}`,
-      linkLabel: `Open ${protocol.name} for all entries`,
-    };
-  }
-  return {
-    href: releaseRecordsDownloadHref(releaseId),
-    linkLabel: "Download release records (JSONL) (gzip)",
-  };
+  return false;
 }
 
 /**
- * Collapse unranked entries with no model record in one comparison when there are more than
- * NON_MODEL_COLLAPSE_THRESHOLD of them, keeping model records, baselines and ranked rows.
+ * Collapse lists with more than COLLAPSE_THRESHOLD entries to the top COLLAPSE_TOP_COUNT
+ * by rank (or the first COLLAPSE_TOP_COUNT when the list has no ranks), plus every other
+ * entry matched by `isLinked`. Lists at or below the threshold are returned unchanged.
  */
-export function collapseComparisonRows(
-  comparison: Comparison,
+export function collapseLongList<T>(
+  items: readonly T[],
   {
-    lookup = () => null,
-    baselineIds = [],
-    rankedIds = new Set<string>(),
-    releaseId,
-    returnTo,
+    rankOf = () => null,
+    isLinked = () => false,
+    includesLinkedModels = false,
+    href,
   }: {
-    lookup?: RecordLookup;
-    baselineIds?: readonly string[];
-    rankedIds?: ReadonlySet<string>;
-    releaseId: string;
-    returnTo?: string;
-  },
-): { comparison: DisplayComparison; omittedIds: string[] } {
-  const baselines = new Set(baselineIds);
-  const kept: ComparisonRow[] = [];
-  const omitted: ComparisonRow[] = [];
-  for (const row of comparison.rows) {
-    const keep =
-      isBaselineRow(row, baselines) ||
-      isKeepableEntry(row.id, row.parentId, lookup, baselines, rankedIds);
-    if (keep) kept.push(row);
-    else omitted.push(row);
+    rankOf?: (item: T, index: number) => number | null | undefined;
+    isLinked?: (item: T) => boolean;
+    includesLinkedModels?: boolean;
+    href?: string;
+  } = {},
+): CollapseResult<T> {
+  if (items.length <= COLLAPSE_THRESHOLD) {
+    return { shown: [...items], collapsedCount: 0, totalCount: items.length };
   }
-  if (omitted.length <= NON_MODEL_COLLAPSE_THRESHOLD) {
-    return { comparison, omittedIds: [] };
-  }
-  const link = comparisonDataLink(comparison, releaseId, returnTo);
+  const ranks = items.map((item, index) => rankOf(item, index) ?? null);
+  const hasRanks = ranks.some((r) => r !== null);
+  const shown = items.filter((item, index) => {
+    if (isLinked(item)) return true;
+    if (!hasRanks) return index < COLLAPSE_TOP_COUNT;
+    const rank = ranks[index];
+    return rank !== null && rank <= COLLAPSE_TOP_COUNT;
+  });
+  const collapsedCount = items.length - shown.length;
   return {
-    comparison: {
-      ...comparison,
-      rows: kept,
-      collapsedNonModel: { count: omitted.length, ...link },
-    },
-    omittedIds: omitted.map((r) => r.id),
-  };
-}
-
-/**
- * Collapse unranked entries with no model record in the page's Ranking section while leaving
- * the underlying release-leaderboard data untouched for the public API.
- */
-export function collapseLeaderboardForPage(
-  leaderboard: LeaderboardResult,
-  {
-    lookup = () => null,
-    baselineIds = [],
-    rankedIds = new Set<string>(),
-    protocolHref,
-    protocolName,
-    releaseId,
-  }: {
-    lookup?: RecordLookup;
-    baselineIds?: readonly string[];
-    rankedIds?: ReadonlySet<string>;
-    protocolHref?: string | null;
-    protocolName?: string | null;
-    releaseId: string;
-  },
-): DisplayLeaderboard {
-  const baselines = new Set(baselineIds);
-  const keptRows = [];
-  let omittedRows = 0;
-  for (const row of leaderboard.rows) {
-    const keep =
-      row.is_baseline ||
-      isKeepableEntry(row.model_id, row.parent_id, lookup, baselines, rankedIds);
-    if (keep) keptRows.push(row);
-    else omittedRows++;
-  }
-
-  const keptUnranked: UnrankedModel[] = [];
-  let omittedUnranked = 0;
-  for (const item of leaderboard.unranked) {
-    const isToolHref =
-      item.model_href.startsWith("/database/model/") ||
-      item.model_href.startsWith("/database/method/") ||
-      item.model_href.startsWith("/database/pipeline/") ||
-      item.model_href.startsWith("/database/service/");
-    const keep =
-      isToolHref ||
-      baselines.has(item.model_id) ||
-      rankedIds.has(item.model_id) ||
-      hasModelRecord({ id: item.model_id, parentId: null }, lookup);
-    if (keep) keptUnranked.push(item);
-    else omittedUnranked++;
-  }
-
-  const fallbackHref = releaseRecordsDownloadHref(releaseId);
-  const link = protocolHref
-    ? { href: protocolHref, linkLabel: `Open ${protocolName || "the protocol record"} for all entries` }
-    : { href: fallbackHref, linkLabel: "Download release records (JSONL) (gzip)" };
-
-  const collapseRows = omittedRows > NON_MODEL_COLLAPSE_THRESHOLD;
-  const collapseUnranked = omittedUnranked > NON_MODEL_COLLAPSE_THRESHOLD;
-  if (!collapseRows && !collapseUnranked) return leaderboard;
-
-  return {
-    ...leaderboard,
-    rows: collapseRows ? keptRows : leaderboard.rows,
-    unranked: collapseUnranked ? keptUnranked : leaderboard.unranked,
-    ...(collapseRows ? { collapsedNonModel: { count: omittedRows, ...link } } : {}),
-    ...(collapseUnranked
+    shown,
+    collapsedCount,
+    totalCount: items.length,
+    ...(collapsedCount > 0
       ? {
-          collapsedUnrankedNonModel: {
-            count: omittedUnranked,
-            href: fallbackHref,
-            linkLabel: "Download release records (JSONL) (gzip)",
+          notice: {
+            shownCount: shown.length,
+            totalCount: items.length,
+            topCount: COLLAPSE_TOP_COUNT,
+            ranked: hasRanks,
+            includesLinkedModels,
+            ...(href ? { href } : {}),
           },
         }
       : {}),
   };
 }
 
-/**
- * Partition board not_ranked items: collapse "not a model record" entries when more than
- * NON_MODEL_COLLAPSE_THRESHOLD of them appear, keeping baselines and other reasons listed.
- */
-export function partitionBoardNotRanked(
-  notRanked: readonly NotRanked[],
-  baselineIds: readonly string[] = [],
-): { shown: NotRanked[]; collapsedCount: number } {
-  const baselines = new Set(baselineIds);
-  const shown: NotRanked[] = [];
-  const collapsed: NotRanked[] = [];
-  for (const item of notRanked) {
-    if (item.reason === "not a model record" && !baselines.has(item.model_id)) {
-      collapsed.push(item);
-    } else {
-      shown.push(item);
+function comparisonRowRanks(comparison: Comparison): (number | null)[] {
+  const direction = comparison.columns[0]?.direction ?? comparison.headline.direction;
+  if (!direction || direction === "unknown") {
+    return comparison.rows.map(() => null);
+  }
+  const ranks: (number | null)[] = [];
+  let prevValue: number | null = null;
+  let prevRank: number | null = null;
+  comparison.rows.forEach((row, index) => {
+    const cell = row.cells[0];
+    const value = !cell || cell.shown.missing ? null : (cell.value ?? cell.numeric ?? null);
+    if (value === null || !Number.isFinite(value)) {
+      ranks.push(null);
+      return;
     }
-  }
-  if (collapsed.length <= NON_MODEL_COLLAPSE_THRESHOLD) {
-    return { shown: [...notRanked], collapsedCount: 0 };
-  }
-  return { shown, collapsedCount: collapsed.length };
+    const rank = prevRank !== null && prevValue === value ? prevRank : index + 1;
+    ranks.push(rank);
+    prevValue = value;
+    prevRank = rank;
+  });
+  return ranks;
 }
 
-/** Collapse unranked entries without a model record from the Tools compared list when > threshold. */
-export function collapseToolsList(
-  tools: ComparedTool[],
+function protocolLinkHref(protocol: ClientProtocol | undefined, returnTo?: string): string | undefined {
+  if (!protocol) return undefined;
+  const suffix = returnTo ? `?return_to=${encodeURIComponent(returnTo)}` : "";
+  return `${recordHref(protocol)}${suffix}`;
+}
+
+/** Collapse a comparison table with more than COLLAPSE_THRESHOLD rows using collapseLongList. */
+export function collapseComparisonRows(
+  comparison: Comparison,
   {
     lookup = () => null,
-    baselineIds = [],
-    rankedIds = new Set<string>(),
-    preOmittedIds = [],
+    returnTo,
   }: {
     lookup?: RecordLookup;
-    baselineIds?: readonly string[];
-    rankedIds?: ReadonlySet<string>;
-    preOmittedIds?: readonly string[];
-  },
-): { shown: ComparedTool[]; collapsedCount: number } {
-  const baselines = new Set(baselineIds);
-  const shownIds = new Set(tools.map((t) => t.id));
-  const extraOmitted = new Set(preOmittedIds.filter((id) => !shownIds.has(id)));
-  const kept: ComparedTool[] = [];
-  const omittedFromTools: ComparedTool[] = [];
-  for (const tool of tools) {
-    const isToolHref =
-      tool.href.startsWith("/database/model/") ||
-      tool.href.startsWith("/database/method/") ||
-      tool.href.startsWith("/database/pipeline/") ||
-      tool.href.startsWith("/database/service/");
-    const keep =
-      isToolHref ||
-      baselines.has(tool.id) ||
-      rankedIds.has(tool.id) ||
-      hasModelRecord({ id: tool.id, parentId: null }, lookup);
-    if (keep) kept.push(tool);
-    else omittedFromTools.push(tool);
-  }
-  if (omittedFromTools.length > NON_MODEL_COLLAPSE_THRESHOLD) {
-    for (const t of omittedFromTools) extraOmitted.add(t.id);
-    return { shown: kept, collapsedCount: extraOmitted.size };
-  }
-  return { shown: tools, collapsedCount: extraOmitted.size };
+    returnTo?: string;
+  } = {},
+): DisplayComparison {
+  const ranks = comparisonRowRanks(comparison);
+  const href = protocolLinkHref(comparison.protocols[0], returnTo);
+  const result = collapseLongList(comparison.rows, {
+    rankOf: (_row, index) => ranks[index],
+    isLinked: (row) => isLinkedToModel({ id: row.id, parentId: row.parentId }, lookup),
+    includesLinkedModels: true,
+    href,
+  });
+  if (!result.notice) return comparison;
+  return {
+    ...comparison,
+    rows: result.shown,
+    collapsed: result.notice,
+  };
 }
 
-export type PreparedComparison = DisplayComparison & {
-  secondaryDict?: { label: string; title?: string }[];
-  contestedByRow?: Record<string, Pick<DiscrepancySummary, "id" | "summary">[]>;
-};
+/**
+ * Collapse the page's ranking table and evaluated-elsewhere list when either exceeds
+ * COLLAPSE_THRESHOLD entries, preserving full-board stats computed before collapsing.
+ */
+export function collapseLeaderboardForPage(
+  leaderboard: LeaderboardResult,
+  {
+    lookup = () => null,
+    protocolHref,
+  }: {
+    lookup?: RecordLookup;
+    protocolHref?: string | null;
+  } = {},
+): DisplayLeaderboard {
+  const rowResult = collapseLongList(leaderboard.rows, {
+    rankOf: (row) => row.rank,
+    isLinked: (row) => isLinkedToModel({ id: row.model_id, parentId: row.parent_id }, lookup),
+    includesLinkedModels: true,
+    href: protocolHref ?? undefined,
+  });
+  const unrankedResult = collapseLongList(leaderboard.unranked, {
+    isLinked: (item) => isLinkedToModel({ id: item.model_id, href: item.model_href }, lookup),
+    includesLinkedModels: true,
+  });
+  if (!rowResult.notice && !unrankedResult.notice) return leaderboard;
+  return {
+    ...leaderboard,
+    rows: rowResult.notice ? rowResult.shown : leaderboard.rows,
+    unranked: unrankedResult.notice ? unrankedResult.shown : leaderboard.unranked,
+    ...(rowResult.notice ? { collapsed: rowResult.notice, stats: boardStats(leaderboard) } : {}),
+    ...(unrankedResult.notice ? { collapsedUnranked: unrankedResult.notice } : {}),
+  };
+}
 
 /**
  * Strip fields UseCaseComparison never renders and deduplicate repeated secondary metric
- * labels/titles so Next.js does not serialize redundant megabytes into the page payload.
+ * labels/titles so Next.js does not serialize redundant bytes into the page payload.
  */
 export function prepareComparisonForClient(
   comparison: DisplayComparison,
@@ -288,7 +238,7 @@ export function prepareComparisonForClient(
   const dictIndex = new Map<string, number>();
   const contestedByRow: Record<string, Pick<DiscrepancySummary, "id" | "summary">[]> = {};
 
-  const rows: ComparisonRow[] = comparison.rows.map((row) => {
+  const rows: PreparedComparisonRow[] = comparison.rows.map((row) => {
     const found = contestingFindings(row.resultIds ?? [], contested);
     if (found.length) {
       contestedByRow[row.id] = found.map((d) => ({ id: d.id, summary: d.summary }));
@@ -314,7 +264,7 @@ export function prepareComparisonForClient(
             text: s.text,
             ...(s.missing ? { missing: true } : {}),
             ref,
-          } as unknown as ComparisonRow["cells"][number]["secondary"][number];
+          };
         }),
       })),
     };
@@ -322,7 +272,7 @@ export function prepareComparisonForClient(
 
   return {
     ...comparison,
-    protocols: comparison.protocols.map((p) => ({ id: p.id, kind: p.kind, name: p.name }) as CatalogueRecord),
+    protocols: comparison.protocols.map((p) => ({ id: p.id, kind: p.kind, name: p.name })),
     rows,
     ...(secondaryDict.length ? { secondaryDict } : {}),
     ...(Object.keys(contestedByRow).length ? { contestedByRow } : {}),
@@ -335,7 +285,7 @@ export function prepareComparisonForClient(
  */
 export function prepareLeaderboardForClient(leaderboard: DisplayLeaderboard): DisplayLeaderboard {
   if (!leaderboard.rows.length) return leaderboard;
-  const sourcesCount = new Set(leaderboard.rows.flatMap((r) => r.source_ids)).size;
+  const stats = leaderboard.stats ?? boardStats(leaderboard);
   const sharedSources = new Map<string, LeaderboardResult["rows"][number]["source"]>();
   const sharedTelemetry = new Map<string, LeaderboardResult["rows"][number]["telemetry"]>();
 
@@ -356,7 +306,7 @@ export function prepareLeaderboardForClient(leaderboard: DisplayLeaderboard): Di
     return {
       ...row,
       use_case_slug: "",
-      primary_metric_name: "",
+      primary_metric_name: row.primary_metric_name,
       evaluation_id: null,
       source_ids: [],
       source,
@@ -367,6 +317,8 @@ export function prepareLeaderboardForClient(leaderboard: DisplayLeaderboard): Di
   return {
     ...leaderboard,
     rows,
-    sourcesCount,
+    stats,
   };
 }
+
+export type { NotRanked };

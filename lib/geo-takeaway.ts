@@ -27,12 +27,18 @@ export interface GeoHighlightItem {
   label: string;
   value: string;
   subtext: string;
+  /** Where the card's label links. */
+  href?: string;
+  /** The top of a ranking across studies: each row's position range and name. */
+  rows?: { position: string; name: string }[];
 }
 
 export interface GeoTakeawayData {
   title: string;
   primaryStatement: string;
   secondaryStatement?: string;
+  /** The primary statement as separate sentences, one per item, when it covers several use cases. */
+  statements?: string[];
   highlights?: GeoHighlightItem[];
   triple?: GeoTakeawayTriple;
 }
@@ -99,25 +105,6 @@ export function generateUseCaseTakeaway({ leaderboard }: { leaderboard: Leaderbo
   };
 }
 
-/** One statement per homepage leaderboard. */
-export function generateHomepageTakeaway(boards: LeaderboardResult[]): GeoTakeawayData {
-  const ranked = boards.filter((b) => b.protocol && b.rows.length);
-  if (!ranked.length) {
-    return { title: "Benchmark Takeaway", primaryStatement: "No use case has a ranking in this release yet." };
-  }
-  return {
-    title: "Benchmark Takeaway",
-    primaryStatement: ranked.map((b) => `For "${b.use_case_title}", ${leadStatement(b)}.`).join(" "),
-    secondaryStatement:
-      "Each use case is ranked on one protocol only; values are never compared across protocols. Every value links to its result record and source.",
-    highlights: ranked.map((b) => ({
-      label: b.use_case_title,
-      value: b.rows[0].model_name,
-      subtext: `${b.protocol!.metric_label} ${b.rows[0].display_value} on ${shortFact(b.protocol!.title, 48)}`,
-    })),
-  };
-}
-
 const ordinalOf = (row: BiologicalModelRankingRow, board: LeaderboardResult) =>
   `position ${row.rank} of ${board.rows.length} on this protocol`;
 
@@ -133,7 +120,7 @@ export function generateModelTakeaway(
       ? ` It also has ranked values in ${rest.length} other ${rest.length === 1 ? "use case" : "use cases"}: ${rest.map(({ board }) => board.use_case_title).join(", ")}.`
       : "";
     return {
-      title: "Model Benchmark Takeaway",
+      title: "Single-test results",
       primaryStatement: `${capitalise(rowStatement(first.board, first.row))} (${ordinalOf(first.row, first.board)} for "${first.board.use_case_title}").${others}`,
       secondaryStatement: `Recorded parameters: ${(telemetry.parameters ?? NOT_RECORDED).replace(/\.$/, "")}. ${licenceLabel(telemetry, "Licence")}: ${telemetry.license ?? NOT_RECORDED}.`,
     };

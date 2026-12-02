@@ -5,6 +5,7 @@ const releaseId = "2026-10-12-cba623554ce3";
 vi.mock("@/lib/data-pin", () => ({ dataPin: () => ({ release_id: releaseId }) }));
 // The route adds the release's leaderboards; this release id has no file here, so it has none.
 vi.mock("@/lib/release-leaderboard", () => ({ allUseCaseLeaderboards: () => [] }));
+vi.mock("@/lib/use-case-boards", () => ({ releaseBoards: () => null }));
 const nav = vi.hoisted(() => ({ path: "/" }));
 vi.mock("next/navigation", () => ({ usePathname: () => nav.path }));
 

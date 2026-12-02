@@ -17,9 +17,9 @@ import {
 } from "../../components/catalogue/GeoTakeaway";
 import {
   generateUseCaseTakeaway,
-  generateHomepageTakeaway,
   generateModelTakeaway,
 } from "../../lib/geo-takeaway";
+import { homepageTakeaway, headlineForUseCase } from "../../lib/use-case-headline";
 import {
   generateLlmsTxt,
   generateLlmsFullText,
@@ -410,13 +410,16 @@ describe("Feature 11: Generative Engine Optimization (GEO) Lead Summaries", () =
     expect(empty.triple).toBeUndefined();
   });
 
-  it("TC-GEO-04: generateHomepageTakeaway summarises each ranked use case with its protocol and source", () => {
-    const data = generateHomepageTakeaway([VARIANT_BOARD, EMPTY_BOARD, RUNTIME_BOARD]);
+  it("TC-GEO-04: the homepage takeaway falls back to each use case's single-test result, with its protocol and source, when there is no ranking across studies", () => {
+    const headlines = (boards: typeof VARIANT_BOARD[]) => boards.map((leaderboard) => headlineForUseCase({ leaderboard, singleTestStudies: 1 }));
+    const data = homepageTakeaway(headlines([VARIANT_BOARD, EMPTY_BOARD, RUNTIME_BOARD]));
     expect(data.title).toBe("Benchmark Takeaway");
     expect(data.primaryStatement).toContain("on Fixture DMS substitutions, All assays (Spearman), Alpha scored 0.600");
     expect(data.primaryStatement).toContain("on Fixture pipeline runtimes, Read mapping (Runtime, a proxy protocol), Fast pipeline scored 14 min");
+    expect(data.primaryStatement).toContain("This is one study's result on one test.");
     expect(data.highlights).toHaveLength(2);
-    expect(generateHomepageTakeaway([EMPTY_BOARD]).primaryStatement).toBe("No use case has a ranking in this release yet.");
+    expect(data.highlights![0].subtext).toMatch(/^One study's result on one test: /);
+    expect(homepageTakeaway(headlines([EMPTY_BOARD])).primaryStatement).toBe("No use case has a ranking in this release yet.");
   });
 
   it("TC-GEO-05: generateModelTakeaway reports a model's ranked results, or says it has none", () => {
@@ -425,7 +428,7 @@ describe("Feature 11: Generative Engine Optimization (GEO) Lead Summaries", () =
       [{ board: VARIANT_BOARD, row: VARIANT_BOARD.rows[0] }, { board: RUNTIME_BOARD, row: RUNTIME_BOARD.rows[0] }],
       telemetryFromRecord({ attributes: { profile: { facts: [{ label: "Parameters", value: "650M", status: "source_checked" }] } } }),
     );
-    expect(ranked.title).toBe("Model Benchmark Takeaway");
+    expect(ranked.title).toBe("Single-test results");
     expect(ranked.primaryStatement).toContain("On Fixture DMS substitutions, All assays (Spearman), Alpha scored 0.600, reported by Fixture study");
     expect(ranked.primaryStatement).toContain("position 1 of 4 on this protocol");
     expect(ranked.primaryStatement).toContain("1 other use case: Fixture runtime");

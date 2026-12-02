@@ -111,7 +111,7 @@ describe("homepage cards", () => {
   const tied = { ...VARIANT_BOARD, use_case_slug: "tied", use_case_title: "Tied use case" };
   const data = homepageTakeaway([
     headline(boardOf([["Pangolin", [1, 5]], ["AlphaGenome", [1, 8]], ["SpliceAI", [1, 5]], ["MMSplice", [3, 8]]]), tied),
-    headline(boardOf([["CADD", [1, 1]], ["phyloP", [2, 6]]])),
+    headline(boardOf([["CADD", [1, 1], "mostly one study"], ["phyloP", [2, 6]]])),
     headline(undefined, EMPTY_BOARD),
   ]);
 
@@ -121,6 +121,7 @@ describe("homepage cards", () => {
     expect(tie).toMatchObject({ label: "Tied use case", href: "/use-cases/tied/", value: "3 models could be first", subtext: "4 models ranked across 9 studies" });
     expect(tie.rows).toEqual([{ position: "1 to 5", name: "Pangolin" }, { position: "1 to 8", name: "AlphaGenome" }, { position: "1 to 5", name: "SpliceAI" }]);
     expect(clear.value).toBe("CADD comes first");
+    expect(clear.subtext).toBe("2 models ranked across 9 studies; most of its comparisons come from one study");
     expect(clear.rows![0]).toEqual({ position: "1", name: "CADD" });
   });
 

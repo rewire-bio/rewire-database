@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import BenchmarksPage from "@/app/page";
 import ModelPage from "@/app/database/model/[id]/page";
+import MethodPage from "@/app/database/method/[id]/page";
 import { buildCatalogue } from "@/lib/catalogue-build";
 import { allUseCaseLeaderboards, homeLeaderboards } from "@/lib/release-leaderboard";
 import { boardsForRecord, releaseBoards } from "@/lib/use-case-boards";
@@ -47,6 +48,17 @@ describe("the ranking across studies leads", () => {
     expect(html.indexOf('data-testid="model-orders"')).toBeLessThan(html.indexOf('data-testid="model-geo-takeaway"'));
     const single = 'data-testid="model-geo-takeaway">';
     expect(text(html.slice(html.indexOf(single) + single.length))).toMatch(/^Single-test results/);
+  });
+
+  it("on a method page too, when a ranking across studies includes the method", () => {
+    const id = "somatic-oncogenicity-20261009-method-cadd";
+    const found = boardsForRecord(catalogue.release_id, id);
+    expect(found.some(({ board }) => board.use_case === "regulatory-variant-gene-follow-up")).toBe(true);
+    const html = renderToStaticMarkup(<MethodPage params={{ id }} />);
+    const marker = 'data-testid="model-orders">';
+    const section = text(html.slice(html.indexOf(marker) + marker.length));
+    expect(section).toMatch(/^Ranking across studies Where CADD places in each use case/);
+    expect(html).not.toContain('data-testid="model-geo-takeaway"');
   });
 
   it("in llms.txt, llms-full.txt and agents.md: the ranking across studies first, then the single-test ranking, each labelled", () => {

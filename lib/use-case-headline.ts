@@ -141,12 +141,18 @@ function homeCard(headline: UseCaseHeadline): GeoHighlightItem {
   if (headline.lead === "order") {
     const board = headline.board!;
     const settled = headline.leaders.length === 1 && headline.leaders[0].positions[1] === 1;
+    const oneStudy = headline.leaders.filter((row) => row.basis === "mostly one study").length;
+    const basis = !oneStudy
+      ? ""
+      : oneStudy === headline.leaders.length
+        ? headline.leaders.length === 1 ? "; most of its comparisons come from one study" : "; each of them rests mostly on one study"
+        : "; some of them rest mostly on one study";
     return {
       label: headline.title,
       href,
       value: settled ? `${headline.leaders[0].name} comes first` : headline.leaders.length > 1 ? `${headline.leaders.length} models could be first` : `${headline.leaders[0].name} could be first`,
       rows: board.rows.slice(0, HOME_TOP_ROWS).map((row) => ({ position: placesText(row.positions), name: row.name })),
-      subtext: `${plural(board.rows.length, "model")} ranked across ${plural(board.counts.studies, "study", "studies")}`,
+      subtext: `${plural(board.rows.length, "model")} ranked across ${plural(board.counts.studies, "study", "studies")}${basis}`,
     };
   }
   const board = headline.leaderboard;

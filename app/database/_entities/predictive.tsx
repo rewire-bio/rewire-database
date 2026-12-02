@@ -194,8 +194,9 @@ export function PredictiveEntityDetail({ detail }: { detail: RecordDetail }) {
     .find((id) => openFindingsForSystem(id).length > 0);
   const disagreements = comparedAs ? openFindingsForSystem(comparedAs).length : 0;
   const kindLabel = singularKindLabels[record.kind].toLowerCase();
-  // The use cases whose ranking across studies includes this model; its single-test results follow them.
-  const orders = record.kind === "model" ? boardsForRecord(catalogue.release_id, record.id) : [];
+  // The use cases whose ranking across studies includes this record (a model, method or pipeline); a
+  // model's single-test results follow them.
+  const orders = boardsForRecord(catalogue.release_id, record.id);
   return (
     <>
       <header className="page-head" id="finding">

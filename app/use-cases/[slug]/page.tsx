@@ -20,6 +20,16 @@ import { leaderboardForDetail } from "@/lib/release-leaderboard";
 import { UnifiedLeaderboard } from "@/components/catalogue/UnifiedLeaderboard";
 import { UseCaseBoard } from "@/components/catalogue/UseCaseBoard";
 import { useCaseBoard } from "@/lib/use-case-boards";
+import { recordHref } from "@/lib/omics";
+import {
+  COLLAPSE_RULE_SENTENCE,
+  collapseComparisonRows,
+  collapseLeaderboardForPage,
+  collapseToolsList,
+  prepareComparisonForClient,
+  prepareLeaderboardForClient,
+  releaseRecordsDownloadHref,
+} from "@/lib/use-case-collapse";
 import { safeJsonLd } from "@/lib/catalogue-sharing";
 import {
   generateLeaderboardItemListJsonLd,
@@ -68,25 +78,47 @@ export default function UseCasePage({ params }: { params: Params }) {
     Number(b.id === rankedId) - Number(a.id === rankedId) || Number(b.rows.length > 1) - Number(a.rows.length > 1));
   const held = heldJudgements(detail.mappings);
   const { query } = buildCatalogue();
+  const lookup = (id: string) => query.record?.(id) ?? null;
   // Verdicts within studies, combined across every test of the use case (null before boards were released).
   const board = useCaseBoard(detail.release_id, entry.slug);
-  const contested = contestedResults(comparisons.flatMap((c) => c.rows.flatMap((r) => r.resultIds)));
-  const anyContested = comparisons.some((c) => c.rows.some((r) => contestingFindings(r.resultIds, contested).length > 0));
-  const tools = toolsCompared(comparisons, (id) => query.record?.(id) ?? null);
+  const rankedIds = new Set(board?.rows.flatMap((r) => [r.model_id, ...r.record_ids]) ?? []);
   // The established pre-machine-learning method newer methods must beat (a reviewed claim; older releases have none).
   const baseline = entry.baseline;
   const baselineIds = baseline?.method_ids ?? [];
-  const versusBaseline = baseline ? baselineComparisons(comparisons, baselineIds) : [];
+  const collapsedPairs = orderedComparisons.map((c) =>
+    collapseComparisonRows(c, { lookup, baselineIds, rankedIds, releaseId: detail.release_id, returnTo: path }),
+  );
+  const displayComparisons = collapsedPairs.map((p) => p.comparison);
+  const preOmittedIds = collapsedPairs.flatMap((p) => p.omittedIds);
+  const rankedProtocol = orderedComparisons.find((c) => c.id === rankedId)?.protocols[0];
+  const pageLeaderboard = collapseLeaderboardForPage(leaderboard, {
+    lookup,
+    baselineIds,
+    rankedIds,
+    protocolHref: rankedProtocol ? `${recordHref(rankedProtocol)}?return_to=${encodeURIComponent(path)}` : null,
+    protocolName: rankedProtocol?.name ?? null,
+    releaseId: detail.release_id,
+  });
+  const contested = contestedResults(comparisons.flatMap((c) => c.rows.flatMap((r) => r.resultIds)));
+  const anyContested = comparisons.some((c) => c.rows.some((r) => contestingFindings(r.resultIds, contested).length > 0));
+  const primaryComparison = displayComparisons[0] ? prepareComparisonForClient(displayComparisons[0], contested) : null;
+  const { shown: tools, collapsedCount: collapsedToolsCount } = collapseToolsList(
+    toolsCompared(displayComparisons, lookup),
+    { lookup, baselineIds, rankedIds, preOmittedIds },
+  );
+  const versusBaseline = baseline ? baselineComparisons(displayComparisons, baselineIds) : [];
   const baselineSet = new Set(baselineIds);
   const configurations = new Set(comparisons.flatMap((c) => c.rows.map((r) => r.id))).size;
+  const showRanking = pageLeaderboard.rows.length > 0 || !!pageLeaderboard.collapsedNonModel;
+  const showTools = tools.length > 0 || collapsedToolsCount > 0;
   // A plain-language summary of the evidence, reviewed like any other claim (older releases have none).
   const evidenceSummary = (entry as typeof entry & { summary?: { text: string; status: "reviewed" | "draft" } }).summary;
   const sections = [
     ...(evidenceSummary ? [{ id: "summary", label: "What the evidence shows" }] : []),
-    ...(leaderboard.rows.length ? [{ id: "ranking", label: "Ranking" }] : []),
+    ...(showRanking ? [{ id: "ranking", label: "Ranking" }] : []),
     ...(board ? [{ id: "order", label: "Order across studies" }] : []),
     ...(baseline ? [{ id: "baseline", label: "Baseline" }] : []),
-    ...(tools.length ? [{ id: "tools", label: "Tools compared" }] : []),
+    ...(showTools ? [{ id: "tools", label: "Tools compared" }] : []),
     { id: "evidence", label: "Comparisons" },
     ...(held.length ? [{ id: "held", label: "Held for review" }] : []),
     { id: "gaps", label: "Not covered yet" },
@@ -111,7 +143,7 @@ export default function UseCasePage({ params }: { params: Params }) {
     name: `${entry.title} - Biological Model Rankings`,
     description: entry.question,
     url: `https://benchmarks.rewirebio.io${path}`,
-    rows: leaderboard.rows,
+    rows: pageLeaderboard.rows,
   });
 
   const datasetCitations = detail.sources
@@ -122,7 +154,7 @@ export default function UseCasePage({ params }: { params: Params }) {
     name: `${entry.title} Benchmark Dataset Evidence`,
     description: `Benchmark datasets and evaluated protocols for ${entry.title}. ${entry.question}`,
     url: `https://benchmarks.rewirebio.io${path}`,
-    variableMeasured: leaderboard.protocol?.metric_label || entry.output,
+    variableMeasured: pageLeaderboard.protocol?.metric_label || entry.output,
     creator: {
       name: "rewirebio.io / Community Benchmark Contributors",
       url: "https://benchmarks.rewirebio.io",
@@ -131,7 +163,7 @@ export default function UseCasePage({ params }: { params: Params }) {
   });
 
   return <>
-    {leaderboard.rows.length > 0 && <script
+    {pageLeaderboard.rows.length > 0 && <script
       type="application/ld+json"
       dangerouslySetInnerHTML={{ __html: safeJsonLd(itemListJsonLd) }}
     />}
@@ -156,13 +188,13 @@ export default function UseCasePage({ params }: { params: Params }) {
         {cards}
         {/* Generative Engine Optimization (GEO) Takeaway, from the ranking below */}
         <GeoTakeaway
-          data={generateUseCaseTakeaway({ leaderboard })}
+          data={generateUseCaseTakeaway({ leaderboard: pageLeaderboard })}
           testId="use-case-geo-takeaway"
         />
-        {leaderboard.rows.length > 0 && <section id="ranking" className={styles.section}>
+        {showRanking && <section id="ranking" className={styles.section}>
           <h2>{heading("ranking")}</h2>
           <UnifiedLeaderboard
-            boards={[leaderboard]}
+            boards={[prepareLeaderboardForClient(pageLeaderboard)]}
             showCategorySwitcher={false}
             emitJsonLd={false}
             testId="use-case-leaderboard"
@@ -170,7 +202,7 @@ export default function UseCasePage({ params }: { params: Params }) {
         </section>}
         {board && <section id="order" className={styles.section}>
           <h2>{heading("order")}</h2>
-          <UseCaseBoard board={board} record={(id) => query.record?.(id) ?? null} returnTo={path} />
+          <UseCaseBoard board={board} record={lookup} returnTo={path} baselineIds={baselineIds} />
         </section>}
         {baseline && <section id="baseline" className={styles.section}>
           <h2>{heading("baseline")}</h2>
@@ -179,19 +211,28 @@ export default function UseCasePage({ params }: { params: Params }) {
             ? <>Machine-learning methods are compared with the baseline on the same data in {versusBaseline.length === 1 ? "one table" : `${versusBaseline.length} tables`}: {versusBaseline.map((c, i) => <span key={c.id}>{i ? ", " : ""}<a href={`#comparison-${c.id}`}>{c.title}</a></span>)}. Baseline rows are marked in each table.</>
             : <>No linked comparison scores a machine-learning method against the baseline on the same data yet, so this evidence cannot say whether machine learning beats it.</>}</p>
         </section>}
-        {tools.length > 0 && <section id="tools" className={styles.section}>
+        {showTools && <section id="tools" className={styles.section}>
           <h2>{heading("tools")}</h2>
-          <ul className={styles.toolList}>
-            {tools.map((tool) => <li key={tool.id}>
-              <a href={`${tool.href}?return_to=${encodeURIComponent(path)}`}>{tool.name}</a>
-              {baselineSet.has(tool.id) && <span className={styles.baselineBadge}>Baseline</span>}
-              <span className={styles.srOnly}>, </span>
-              <span className={styles.toolMeta}>
-                {tool.methodTypes.length ? tool.methodTypes.map(methodTypeLabel).join(", ") : "type not recorded"}
-                {tool.configurations > 1 && `, ${tool.configurations} configurations`}
-              </span>
-            </li>)}
-          </ul>
+          {tools.length > 0 && (
+            <ul className={styles.toolList}>
+              {tools.map((tool) => <li key={tool.id}>
+                <a href={`${tool.href}?return_to=${encodeURIComponent(path)}`}>{tool.name}</a>
+                {baselineSet.has(tool.id) && <span className={styles.baselineBadge}>Baseline</span>}
+                <span className={styles.srOnly}>, </span>
+                <span className={styles.toolMeta}>
+                  {tool.methodTypes.length ? tool.methodTypes.map(methodTypeLabel).join(", ") : "type not recorded"}
+                  {tool.configurations > 1 && `, ${tool.configurations} configurations`}
+                </span>
+              </li>)}
+            </ul>
+          )}
+          {collapsedToolsCount > 0 && (
+            <p className={styles.muted} data-testid="tools-collapsed-non-model">
+              {collapsedToolsCount.toLocaleString("en-US")} {collapsedToolsCount === 1 ? "entry" : "entries"} with no model record{" "}
+              {collapsedToolsCount === 1 ? "is" : "are"} not listed here. {COLLAPSE_RULE_SENTENCE}{" "}
+              <a href={releaseRecordsDownloadHref(detail.release_id)}>Download release records (JSONL) (gzip)</a>.
+            </p>
+          )}
         </section>}
         <section id="evidence" className={styles.section}>
           <h2>{heading("evidence")}</h2>
@@ -201,13 +242,12 @@ export default function UseCasePage({ params }: { params: Params }) {
               : "Each table is one study or protocol with its own truth set and scoring. Compare tools within a table, not across tables."}
           </p>
           {anyContested && <p>Rows marked Contested rest on results that other studies disagree with. The results are still shown. See <a href={`/contested/?use_case=${encodeURIComponent(entry.slug)}`}>the disagreements that involve this use case</a> for what disagrees and what we are doing about it.</p>}
-          {orderedComparisons.length > 0 ? (
+          {primaryComparison ? (
             <>
               <UseCaseComparison
-                comparison={orderedComparisons[0]}
+                comparison={primaryComparison}
                 useCasePath={path}
                 baselineIds={baselineIds}
-                contested={contested}
               />
               {orderedComparisons.length > 1 && (
                 <div className={styles.additionalProtocolsNotice}>

@@ -18,12 +18,15 @@ import { NOT_RECORDED, licenceLabel, licenceText, shortFact, type OperationalTel
 import { originDescription, originLabel } from "../../lib/result-origin";
 import { generateLeaderboardItemListJsonLd } from "../../lib/catalogue-seo";
 import { safeJsonLd } from "../../lib/catalogue-sharing";
+import { COLLAPSE_RULE_SENTENCE, type DisplayLeaderboard } from "../../lib/use-case-collapse";
 
 export type { BiologicalModelRankingRow, LeaderboardResult, OperationalTelemetry, RankingProtocol };
 
+const INITIAL_LEADERBOARD_ROWS = 20;
+
 export interface UnifiedLeaderboardProps {
   /** One leaderboard per tab, built from the release (lib/release-leaderboard.ts). */
-  boards: LeaderboardResult[];
+  boards: DisplayLeaderboard[];
   /** The use case shown first; defaults to the first board. */
   initialSlug?: string;
   /** The pinned release the boards were built from, named under each board. */
@@ -115,6 +118,7 @@ export function UnifiedLeaderboard({
   const [maxVram, setMaxVram] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [expandedRowIds, setExpandedRowIds] = useState<Set<string>>(() => (expandedRowId ? new Set([expandedRowId]) : new Set()));
+  const [showAllRows, setShowAllRows] = useState(false);
 
   // Columns and filters appear only when some row carries the data they act on.
   const hasLatency = availableRows.some((r) => r.telemetry.inference_latency_ms !== null);
@@ -193,6 +197,10 @@ export function UnifiedLeaderboard({
   }, [filteredRows, sortColumn, sortDirection, protocol]);
 
   const hasActiveFilters = openWeightsOnly || maxVram !== "all" || searchQuery.trim().length > 0;
+  const expandedIndex = expandedRowId ? sortedRows.findIndex((r) => r.model_id === expandedRowId) : -1;
+  const canFoldRows = sortedRows.length > INITIAL_LEADERBOARD_ROWS && !hasActiveFilters && sortColumn === "rank" && sortDirection === "asc";
+  const showAll = showAllRows || !canFoldRows || expandedIndex >= INITIAL_LEADERBOARD_ROWS;
+  const visibleRows = canFoldRows && !showAll ? sortedRows.slice(0, INITIAL_LEADERBOARD_ROWS) : sortedRows;
   const handleClearFilters = () => {
     setOpenWeightsOnly(false);
     setMaxVram("all");
@@ -235,6 +243,7 @@ export function UnifiedLeaderboard({
               onClick={() => {
                 setActiveSlug(b.use_case_slug);
                 setExpandedRowIds(new Set());
+                setShowAllRows(false);
               }}
             >
               {b.use_case_title}
@@ -256,7 +265,10 @@ export function UnifiedLeaderboard({
 
       {board && availableRows.length > 0 && (
         <p className={styles.protocolNote} data-testid="leaderboard-stats">
-          {boardStatsText(boardStats(board))}
+          {boardStatsText({
+            ...boardStats(board),
+            ...(board.sourcesCount !== undefined ? { sources: board.sourcesCount } : {}),
+          })}
           {release && <> Data release {release.id}, published {release.released_at.slice(0, 10)}.</>}
         </p>
       )}
@@ -323,7 +335,19 @@ export function UnifiedLeaderboard({
         </div>
       )}
 
-      <div className={styles.tableWrap} tabIndex={0} role="region" aria-label={`${title} Leaderboard`}>
+      {availableRows.length === 0 && board?.collapsedNonModel ? (
+        <div className={styles.protocolNote} data-testid="leaderboard-collapsed-non-model">
+          <p>
+            <strong>{board.collapsedNonModel.count.toLocaleString("en-US")}</strong>{" "}
+            {board.collapsedNonModel.count === 1 ? "entry" : "entries"} with no model record{" "}
+            {board.collapsedNonModel.count === 1 ? "is" : "are"} not listed here. {COLLAPSE_RULE_SENTENCE}
+          </p>
+          <p>
+            <a href={board.collapsedNonModel.href}>{board.collapsedNonModel.linkLabel}</a>.
+          </p>
+        </div>
+      ) : (
+        <div className={styles.tableWrap} tabIndex={0} role="region" aria-label={`${title} Leaderboard`}>
         <table className={styles.table} aria-label={`${title} Leaderboard`}>
           <thead>
             <tr>
@@ -367,7 +391,7 @@ export function UnifiedLeaderboard({
                 </td>
               </tr>
             ) : (
-              sortedRows.map((row) => {
+              visibleRows.map((row) => {
                 const isExpanded = expandedRowIds.has(row.model_id);
                 const margin = row.margin_over_conventional;
                 const barWidth = protocol ? metricBarWidth(row.raw_metric_value, metricValues, protocol.direction) : null;
@@ -604,20 +628,51 @@ export function UnifiedLeaderboard({
           </tbody>
         </table>
       </div>
+      )}
 
-      {board && board.unranked.length > 0 && (
+      {availableRows.length > 0 && canFoldRows && (
+        <p className={styles.protocolNote}>
+          <button type="button" className={styles.clearButton} onClick={() => setShowAllRows((prev) => !prev)}>
+            {showAll ? `Show top ${INITIAL_LEADERBOARD_ROWS} ranked tools` : `Show all ${sortedRows.length} ranked tools`}
+          </button>
+        </p>
+      )}
+
+      {availableRows.length > 0 && board?.collapsedNonModel && (
+        <div className={styles.protocolNote} data-testid="leaderboard-collapsed-non-model">
+          <p>
+            <strong>{board.collapsedNonModel.count.toLocaleString("en-US")}</strong>{" "}
+            {board.collapsedNonModel.count === 1 ? "entry" : "entries"} with no model record{" "}
+            {board.collapsedNonModel.count === 1 ? "is" : "are"} not listed here. {COLLAPSE_RULE_SENTENCE}
+          </p>
+          <p>
+            <a href={board.collapsedNonModel.href}>{board.collapsedNonModel.linkLabel}</a>.
+          </p>
+        </div>
+      )}
+
+      {board && (board.unranked.length > 0 || board.collapsedUnrankedNonModel) && (
         <details className={styles.unrankedList} data-testid="leaderboard-unranked">
           <summary>
-            {board.unranked.length} {board.unranked.length === 1 ? "tool is" : "tools are"} evaluated elsewhere in this use case but not on this protocol, so not ranked
+            {board.unranked.length + (board.collapsedUnrankedNonModel?.count ?? 0)}{" "}
+            {board.unranked.length + (board.collapsedUnrankedNonModel?.count ?? 0) === 1 ? "tool is" : "tools are"} evaluated elsewhere in this use case but not on this protocol, so not ranked
           </summary>
-          <ul>
-            {board.unranked.map((m) => (
-              <li key={m.model_id}>
-                <Link href={m.model_href} prefetch={false}>{m.model_name}</Link>{" "}
-                <span className={styles.monoValue}>{`(${m.coverage.evaluated} of ${m.coverage.relevant} comparisons)`}</span>
-              </li>
-            ))}
-          </ul>
+          {board.collapsedUnrankedNonModel && (
+            <p className={styles.protocolNote} data-testid="leaderboard-unranked-collapsed-non-model">
+              {board.collapsedUnrankedNonModel.count.toLocaleString("en-US")} entries with no model record are omitted from this list. {COLLAPSE_RULE_SENTENCE}{" "}
+              <a href={board.collapsedUnrankedNonModel.href}>{board.collapsedUnrankedNonModel.linkLabel}</a>.
+            </p>
+          )}
+          {board.unranked.length > 0 && (
+            <ul>
+              {board.unranked.map((m) => (
+                <li key={m.model_id}>
+                  <Link href={m.model_href} prefetch={false}>{m.model_name}</Link>{" "}
+                  <span className={styles.monoValue}>{`(${m.coverage.evaluated} of ${m.coverage.relevant} comparisons)`}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </details>
       )}
 

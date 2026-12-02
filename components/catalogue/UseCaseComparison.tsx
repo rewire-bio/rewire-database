@@ -7,7 +7,6 @@ import {
   isBaselineRow,
   methodTypeLabel,
   originLabel,
-  type Comparison,
   type ComparisonCell,
   type ComparisonRow,
   type ShownValue,
@@ -18,6 +17,7 @@ import {
   type DiscrepancySummary,
   type ResultContest,
 } from "@/lib/discrepancy-helpers";
+import { COLLAPSE_RULE_SENTENCE, type DisplayComparison } from "@/lib/use-case-collapse";
 import DerivedMark from "./DerivedMark";
 import styles from "./UseCases.module.css";
 
@@ -108,6 +108,11 @@ type ClusteredToolRow = {
   sweeps: ComparisonRow[];
 };
 
+type ClientComparison = DisplayComparison & {
+  secondaryDict?: { label: string; title?: string }[];
+  contestedByRow?: Record<string, Pick<DiscrepancySummary, "id" | "summary">[]>;
+};
+
 export default function UseCaseComparison({
   comparison,
   useCasePath,
@@ -115,7 +120,7 @@ export default function UseCaseComparison({
   contested = {},
   expandedRowId,
 }: {
-  comparison: Comparison;
+  comparison: ClientComparison;
   useCasePath: string;
   baselineIds?: string[];
   /** The discrepancies each result takes part in (lib/discrepancies contestedResults). */
@@ -125,6 +130,7 @@ export default function UseCaseComparison({
   const [expandedRowIds, setExpandedRowIds] = useState<Set<string>>(
     () => new Set(expandedRowId ? [expandedRowId] : []),
   );
+  const [showAllRows, setShowAllRows] = useState(false);
 
   const toggleRow = (id: string) => {
     setExpandedRowIds((prev) => {
@@ -139,8 +145,11 @@ export default function UseCaseComparison({
   };
 
   const baselines = new Set(baselineIds);
-  const flags = (r: ComparisonRow) => contestingFindings(r.resultIds ?? [], contested);
-  const { headline, layout, rows, columns } = comparison;
+  const flags = (r: ComparisonRow): DiscrepancySummary[] =>
+    comparison.contestedByRow
+      ? ((comparison.contestedByRow[r.id] ?? []) as DiscrepancySummary[])
+      : contestingFindings(r.resultIds ?? [], contested);
+  const { headline, layout, rows, columns, collapsedNonModel } = comparison;
   const returnTo = `?return_to=${encodeURIComponent(useCasePath)}`;
   const href = (row: ComparisonRow) => `/database/configuration/${encodeURIComponent(row.id)}/${returnTo}`;
 
@@ -174,6 +183,10 @@ export default function UseCaseComparison({
   }
 
   const long = clusteredList.length > LONG_TABLE;
+  // Very long tables (> 20 rows) expand on click instead of sending hidden rows in initial HTML.
+  const clientFold = clusteredList.length > 20;
+  const expandedIndex = expandedRowId ? clusteredList.findIndex((item) => item.id === expandedRowId || item.sweeps.some((s) => s.id === expandedRowId)) : -1;
+  const showAll = showAllRows || (expandedIndex >= SHOWN_ROWS);
   const hasNonBaseline = single || rows.some((r) => !isBaselineRow(r, baselines));
   const highlighted = rows.some((row) => row.cells.some((cell) => cell.best));
 
@@ -238,12 +251,18 @@ export default function UseCaseComparison({
                   <div className={styles.drawerCard}>
                     <h4>Secondary Metrics</h4>
                     <dl className={styles.drawerDl}>
-                      {secondaryMetrics.map((s, idx) => (
-                        <React.Fragment key={idx}>
-                          <dt title={s.title}>{s.label}:</dt>
-                          <dd className={styles.nowrap}>{s.text}</dd>
-                        </React.Fragment>
-                      ))}
+                      {secondaryMetrics.map((s, idx) => {
+                        const ref = (s as { ref?: number }).ref;
+                        const entry = ref !== undefined ? comparison.secondaryDict?.[ref] : undefined;
+                        const label = entry?.label ?? s.label;
+                        const title = entry?.title ?? s.title;
+                        return (
+                          <React.Fragment key={idx}>
+                            <dt title={title}>{label}:</dt>
+                            <dd className={styles.nowrap}>{s.text}</dd>
+                          </React.Fragment>
+                        );
+                      })}
                     </dl>
                   </div>
                 )}
@@ -342,28 +361,30 @@ export default function UseCaseComparison({
         ))}
       </div>
       {comparison.endpoint && <p>{comparison.endpoint}</p>}
-      <p className={styles.muted}>
-        {single ? (
-          <>
-            Single reported result
-            {layout === "strata" && (
-              <>
-                : {headline.label} ({directionText[headline.direction]}), with the other metrics below
-                each value
-              </>
-            )}
-            .
-          </>
-        ) : layout === "strata" ? (
-          <>{headline.label} ({directionText[headline.direction]}), with the other metrics below each value.</>
-        ) : (
-          <>Sorted by {headline.label} ({directionText[headline.direction]}).</>
-        )}
-        {long && <> Showing the top {SHOWN_ROWS} of {clusteredList.length} rows.</>}
-        {highlighted && <> The best value in each column is highlighted.</>}
-      </p>
+      {rows.length > 0 && (
+        <p className={styles.muted}>
+          {single ? (
+            <>
+              Single reported result
+              {layout === "strata" && (
+                <>
+                  : {headline.label} ({directionText[headline.direction]}), with the other metrics below
+                  each value
+                </>
+              )}
+              .
+            </>
+          ) : layout === "strata" ? (
+            <>{headline.label} ({directionText[headline.direction]}), with the other metrics below each value.</>
+          ) : (
+            <>Sorted by {headline.label} ({directionText[headline.direction]}).</>
+          )}
+          {long && (!clientFold || !showAll) && <> Showing the top {SHOWN_ROWS} of {clusteredList.length} rows.</>}
+          {highlighted && <> The best value in each column is highlighted.</>}
+        </p>
+      )}
 
-      {single ? (
+      {rows.length === 0 ? null : single ? (
         <div className={styles.singleResult}>
           <p className={styles.singleTool}>
             <Tool
@@ -399,16 +420,27 @@ export default function UseCaseComparison({
                 </tr>
               </thead>
               <tbody>
-                {(long ? clusteredList.slice(0, SHOWN_ROWS) : clusteredList).map(renderRowItem)}
+                {(long && (!clientFold || !showAll) ? clusteredList.slice(0, SHOWN_ROWS) : clusteredList).map(renderRowItem)}
               </tbody>
-              {long && (
+              {long && !clientFold && (
                 <tbody className={styles.extraRows}>
                   {clusteredList.slice(SHOWN_ROWS).map(renderRowItem)}
                 </tbody>
               )}
             </table>
           </div>
-          {long && (
+          {long && clientFold && (
+            <p className={styles.showAll}>
+              <button
+                type="button"
+                className={styles.button}
+                onClick={() => setShowAllRows((prev) => !prev)}
+              >
+                {showAll ? `Show the top ${SHOWN_ROWS} rows only` : `Show all ${clusteredList.length} rows`}
+              </button>
+            </p>
+          )}
+          {long && !clientFold && (
             <details className={styles.showAll}>
               <summary>
                 <span className={styles.showMore}>Show all {clusteredList.length} rows</span>
@@ -419,7 +451,20 @@ export default function UseCaseComparison({
         </>
       )}
 
-      {comparison.legend.length > 0 && (
+      {collapsedNonModel && (
+        <div className={styles.notice} data-testid="comparison-collapsed-non-model">
+          <p>
+            <strong>{collapsedNonModel.count.toLocaleString("en-US")}</strong>{" "}
+            {collapsedNonModel.count === 1 ? "entry" : "entries"} with no model record{" "}
+            {collapsedNonModel.count === 1 ? "is" : "are"} not listed here. {COLLAPSE_RULE_SENTENCE}
+          </p>
+          <p>
+            <a href={collapsedNonModel.href}>{collapsedNonModel.linkLabel}</a>.
+          </p>
+        </div>
+      )}
+
+      {rows.length > 0 && comparison.legend.length > 0 && (
         <p className={styles.legend}>{comparison.legend.join(" ")}</p>
       )}
       {(comparison.limitations.length > 0 ||

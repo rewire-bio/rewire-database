@@ -398,7 +398,7 @@ export function toolsCompared(comparisons: Comparison[], lookup: (id: string) =>
 }
 
 const ML_TYPES = new Set(["foundation_model", "supervised_machine_learning", "specialist"]);
-export const isBaselineRow = (row: Pick<ComparisonRow, "id" | "parentId">, methodIds: Set<string>) =>
+export const isBaselineRow = (row: ComparisonRow, methodIds: Set<string>) =>
   methodIds.has(row.id) || (row.parentId !== null && methodIds.has(row.parentId));
 
 /** The comparisons that score a baseline method and a machine-learning method on the same protocol:

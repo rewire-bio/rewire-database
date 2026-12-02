@@ -10,8 +10,9 @@ import {
   type Board,
   type BoardRow,
 } from "@/lib/use-case-boards";
-import { collapseLongList } from "@/lib/use-case-collapse";
-import { CollapsedListNotice } from "./CollapsedListNotice";
+import { collapseNotRanked } from "@/lib/use-case-collapse";
+import type { Comparison } from "@/lib/use-case-comparisons";
+import { CollapsedNotModelsNotice } from "./CollapsedListNotice";
 import styles from "./UseCases.module.css";
 import chart from "./comparison.module.css";
 
@@ -101,9 +102,22 @@ function Row({ row, board, record, returnTo }: { row: BoardRow; board: Board; re
 }
 
 /** The order across studies for one use case. The page renders it only for a board with two or more rows. */
-export function UseCaseBoard({ board, record, returnTo }: { board: Board; record: Lookup; returnTo: string }) {
+export function UseCaseBoard({
+  board,
+  record,
+  returnTo,
+  comparisons,
+}: {
+  board: Board;
+  record: Lookup;
+  returnTo: string;
+  comparisons?: readonly Comparison[];
+}) {
   const { counts } = board;
-  const { shown: shownNotRanked, notice: notRankedNotice } = collapseLongList(board.not_ranked);
+  const { shown: shownNotRanked, notice: notRankedNotice } = collapseNotRanked(board.not_ranked, {
+    comparisons,
+    returnTo,
+  });
   return (
     <div className={styles.board} data-testid="use-case-board">
       <p>
@@ -143,17 +157,18 @@ export function UseCaseBoard({ board, record, returnTo }: { board: Board; record
       {board.not_ranked.length > 0 && (
         <details className={styles.disclosure} data-testid="use-case-board-not-ranked">
           <summary>Not ranked ({plural(board.not_ranked.length, "model")})</summary>
-          <ul>
-            {shownNotRanked.map((item) => (
-              <li key={item.model_id}>
-                <RecordName id={item.model_id} name={item.name} record={record} returnTo={returnTo} />: {REASON_TEXT[item.reason]}
-              </li>
-            ))}
-          </ul>
+          {shownNotRanked.length > 0 && (
+            <ul>
+              {shownNotRanked.map((item) => (
+                <li key={item.model_id}>
+                  <RecordName id={item.model_id} name={item.name} record={record} returnTo={returnTo} />: {REASON_TEXT[item.reason]}
+                </li>
+              ))}
+            </ul>
+          )}
           {notRankedNotice && (
-            <CollapsedListNotice
+            <CollapsedNotModelsNotice
               notice={notRankedNotice}
-              as="p"
               className={styles.muted}
               testId="use-case-board-collapsed"
             />

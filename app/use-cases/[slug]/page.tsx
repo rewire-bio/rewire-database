@@ -22,6 +22,8 @@ import { UseCaseBoard } from "@/components/catalogue/UseCaseBoard";
 import { useCaseBoard } from "@/lib/use-case-boards";
 import { recordHref } from "@/lib/omics";
 import {
+  COLLAPSE_THRESHOLD,
+  COLLAPSE_TOP_COUNT,
   collapseComparisonRows,
   collapseLeaderboardForPage,
   prepareComparisonForClient,
@@ -86,6 +88,9 @@ export default function UseCasePage({ params }: { params: Params }) {
   const pageLeaderboard = collapseLeaderboardForPage(leaderboard, {
     lookup,
     protocolHref: rankedProtocol ? `${recordHref(rankedProtocol)}?return_to=${encodeURIComponent(path)}` : null,
+    boardNotRanked: board?.not_ranked,
+    comparisons,
+    returnTo: path,
   });
   const contested = contestedResults(comparisons.flatMap((c) => c.rows.flatMap((r) => r.resultIds)));
   const anyContested = comparisons.some((c) => c.rows.some((r) => contestingFindings(r.resultIds, contested).length > 0));
@@ -122,11 +127,16 @@ export default function UseCasePage({ params }: { params: Params }) {
   </dl>;
   const heading = (id: string) => sections.find((section) => section.id === id)!.label;
 
+  const jsonLdRows =
+    leaderboard.rows.length > COLLAPSE_THRESHOLD
+      ? leaderboard.rows.slice(0, COLLAPSE_TOP_COUNT)
+      : leaderboard.rows;
   const itemListJsonLd = generateLeaderboardItemListJsonLd({
     name: `${entry.title} - Biological Model Rankings`,
     description: entry.question,
     url: `https://benchmarks.rewirebio.io${path}`,
-    rows: leaderboard.rows,
+    rows: jsonLdRows,
+    totalItems: leaderboard.rows.length,
   });
 
   const datasetCitations = detail.sources
@@ -185,7 +195,7 @@ export default function UseCasePage({ params }: { params: Params }) {
         </section>}
         {board && <section id="order" className={styles.section}>
           <h2>{heading("order")}</h2>
-          <UseCaseBoard board={board} record={lookup} returnTo={path} />
+          <UseCaseBoard board={board} record={lookup} returnTo={path} comparisons={comparisons} />
         </section>}
         {baseline && <section id="baseline" className={styles.section}>
           <h2>{heading("baseline")}</h2>

@@ -183,8 +183,9 @@ export default function UseCaseComparison({
     }
   }
 
-  const long = clusteredList.length > LONG_TABLE;
-  const hasNonBaseline = single || rows.some((r) => !isBaselineRow(r, baselines));
+  const long = !collapsed && clusteredList.length > LONG_TABLE;
+  const baseline = (r: AnyComparisonRow) => isBaselineRow(r as ComparisonRow, baselines);
+  const hasNonBaseline = single || rows.some((r) => !baseline(r));
   const highlighted = rows.some((row) => row.cells.some((cell) => cell.best));
 
   const renderRowItem = (item: ClusteredToolRow) => {
@@ -220,7 +221,7 @@ export default function UseCaseComparison({
                 <Tool
                   row={r}
                   href={href(r)}
-                  baseline={hasNonBaseline && isBaselineRow(r, baselines)}
+                  baseline={hasNonBaseline && baseline(r)}
                   contested={flags(r)}
                   sweepCount={sweeps.length > 1 ? sweeps.length : undefined}
                 />
@@ -385,7 +386,7 @@ export default function UseCaseComparison({
             <Tool
               row={rows[0]}
               href={href(rows[0])}
-              baseline={isBaselineRow(rows[0], baselines)}
+              baseline={baseline(rows[0])}
               contested={flags(rows[0])}
             />
           </p>

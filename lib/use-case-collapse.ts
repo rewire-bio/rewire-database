@@ -65,9 +65,20 @@ export type PreparedComparison = Omit<DisplayComparison, "rows" | "protocols"> &
   contestedByRow?: Record<string, Pick<DiscrepancySummary, "id" | "summary">[]>;
 };
 
+export type ProtocolLink = {
+  label: string;
+  href: string;
+};
+
+export type NotModelCollapseNotice = {
+  count: number;
+  totalCount: number;
+  protocolLinks: ProtocolLink[];
+};
+
 export type DisplayLeaderboard = LeaderboardResult & {
   collapsed?: CollapsedListNoticeData;
-  collapsedUnranked?: CollapsedListNoticeData;
+  collapsedUnranked?: NotModelCollapseNotice;
   stats?: BoardStats;
 };
 
@@ -192,18 +203,79 @@ export function collapseComparisonRows(
   };
 }
 
+/** Protocol pages for the tests whose rows contain any of `ids`, ordered by hit count. */
+export function protocolLinksForIds(
+  ids: ReadonlySet<string>,
+  comparisons: readonly Comparison[],
+  returnTo?: string,
+): ProtocolLink[] {
+  if (ids.size === 0) return [];
+  const hitsByHref = new Map<string, { label: string; href: string; count: number }>();
+  for (const c of comparisons) {
+    const href = protocolLinkHref(c.protocols[0], returnTo);
+    if (!href) continue;
+    let count = 0;
+    for (const r of c.rows) {
+      if (ids.has(r.id) || (r.parentId !== null && ids.has(r.parentId))) count++;
+    }
+    if (count === 0) continue;
+    const existing = hitsByHref.get(href);
+    if (existing) existing.count += count;
+    else hitsByHref.set(href, { label: c.title, href, count });
+  }
+  return [...hitsByHref.values()]
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+    .map(({ label, href }) => ({ label, href }));
+}
+
 /**
- * Collapse the page's ranking table and evaluated-elsewhere list when either exceeds
- * COLLAPSE_THRESHOLD entries, preserving full-board stats computed before collapsing.
+ * Collapse "not a model record" entries from a board's not_ranked list when more than
+ * COLLAPSE_THRESHOLD of them appear, keeping every other entry in original order.
+ */
+export function collapseNotRanked(
+  notRanked: readonly NotRanked[],
+  {
+    comparisons = [],
+    returnTo,
+  }: {
+    comparisons?: readonly Comparison[];
+    returnTo?: string;
+  } = {},
+): { shown: NotRanked[]; notice?: NotModelCollapseNotice } {
+  const notModels = notRanked.filter((item) => item.reason === "not a model record");
+  if (notModels.length <= COLLAPSE_THRESHOLD) {
+    return { shown: [...notRanked] };
+  }
+  const notModelIds = new Set(notModels.map((item) => item.model_id));
+  return {
+    shown: notRanked.filter((item) => item.reason !== "not a model record"),
+    notice: {
+      count: notModels.length,
+      totalCount: notRanked.length,
+      protocolLinks: protocolLinksForIds(notModelIds, comparisons, returnTo),
+    },
+  };
+}
+
+/**
+ * Collapse the page's ranking table when it exceeds COLLAPSE_THRESHOLD entries, and collapse
+ * "not a model record" entries in evaluated-elsewhere when more than COLLAPSE_THRESHOLD of them
+ * appear there, preserving full-board stats computed before collapsing.
  */
 export function collapseLeaderboardForPage(
   leaderboard: LeaderboardResult,
   {
     lookup = () => null,
     protocolHref,
+    boardNotRanked = [],
+    comparisons = [],
+    returnTo,
   }: {
     lookup?: RecordLookup;
     protocolHref?: string | null;
+    boardNotRanked?: readonly NotRanked[];
+    comparisons?: readonly Comparison[];
+    returnTo?: string;
   } = {},
 ): DisplayLeaderboard {
   const rowResult = collapseLongList(leaderboard.rows, {
@@ -212,17 +284,32 @@ export function collapseLeaderboardForPage(
     includesLinkedModels: true,
     href: protocolHref ?? undefined,
   });
-  const unrankedResult = collapseLongList(leaderboard.unranked, {
-    isLinked: (item) => isLinkedToModel({ id: item.model_id, href: item.model_href }, lookup),
-    includesLinkedModels: true,
-  });
-  if (!rowResult.notice && !unrankedResult.notice) return leaderboard;
+  const boardNotModelIds = new Set(
+    boardNotRanked.filter((item) => item.reason === "not a model record").map((item) => item.model_id),
+  );
+  const unrankedNotModels = leaderboard.unranked.filter((item) => boardNotModelIds.has(item.model_id));
+  const collapseUnranked = unrankedNotModels.length > COLLAPSE_THRESHOLD;
+  const shownUnranked = collapseUnranked
+    ? leaderboard.unranked.filter((item) => !boardNotModelIds.has(item.model_id))
+    : leaderboard.unranked;
+  const collapsedUnranked: NotModelCollapseNotice | undefined = collapseUnranked
+    ? {
+        count: unrankedNotModels.length,
+        totalCount: leaderboard.unranked.length,
+        protocolLinks: protocolLinksForIds(
+          new Set(unrankedNotModels.map((item) => item.model_id)),
+          comparisons,
+          returnTo,
+        ),
+      }
+    : undefined;
+  if (!rowResult.notice && !collapsedUnranked) return leaderboard;
   return {
     ...leaderboard,
     rows: rowResult.notice ? rowResult.shown : leaderboard.rows,
-    unranked: unrankedResult.notice ? unrankedResult.shown : leaderboard.unranked,
+    unranked: shownUnranked,
     ...(rowResult.notice ? { collapsed: rowResult.notice, stats: boardStats(leaderboard) } : {}),
-    ...(unrankedResult.notice ? { collapsedUnranked: unrankedResult.notice } : {}),
+    ...(collapsedUnranked ? { collapsedUnranked } : {}),
   };
 }
 
@@ -306,7 +393,6 @@ export function prepareLeaderboardForClient(leaderboard: DisplayLeaderboard): Di
     return {
       ...row,
       use_case_slug: "",
-      primary_metric_name: row.primary_metric_name,
       evaluation_id: null,
       source_ids: [],
       source,

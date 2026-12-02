@@ -1,7 +1,7 @@
 import React from "react";
-import type { CollapsedListNoticeData } from "@/lib/use-case-collapse";
+import type { CollapsedListNoticeData, NotModelCollapseNotice } from "@/lib/use-case-collapse";
 
-/** One-sentence notice shown directly under any collapsed ranking, comparison or list. */
+/** One-sentence notice shown directly under any collapsed ranking or comparison table. */
 export function CollapsedListNotice({
   notice,
   as = "div",
@@ -16,8 +16,6 @@ export function CollapsedListNotice({
   const total = notice.totalCount.toLocaleString("en-US");
   const shown = notice.shownCount.toLocaleString("en-US");
   const top = notice.topCount.toLocaleString("en-US");
-  const restCount = notice.totalCount - notice.shownCount;
-  const rest = restCount.toLocaleString("en-US");
   const lead = notice.includesLinkedModels
     ? notice.shownCount === notice.topCount
       ? `Showing the ${notice.ranked ? "top" : "first"} ${top} of ${total} entries, and any that are a model in this database.`
@@ -32,7 +30,7 @@ export function CollapsedListNotice({
   ) : (
     <>
       {" "}
-      {rest} more {restCount === 1 ? "is" : "are"} not listed here.
+      See all {total} in <a href="#evidence">the comparisons below</a>.
     </>
   );
 
@@ -51,5 +49,48 @@ export function CollapsedListNotice({
         {tail}
       </p>
     </div>
+  );
+}
+
+/** One-sentence notice shown under a list whose "not a model record" entries are collapsed. */
+export function CollapsedNotModelsNotice({
+  notice,
+  className,
+  testId,
+}: {
+  notice: NotModelCollapseNotice;
+  className?: string;
+  testId?: string;
+}) {
+  const count = notice.count.toLocaleString("en-US");
+  const links = notice.protocolLinks;
+  return (
+    <p className={className} data-testid={testId}>
+      {count}{" "}
+      {notice.count === 1
+        ? "entry that is not a model in this database is"
+        : "entries that are not models in this database are"}{" "}
+      not listed.{" "}
+      {links.length === 1 ? (
+        <>
+          See them on <a href={links[0].href}>the test&apos;s page</a>.
+        </>
+      ) : links.length > 1 ? (
+        <>
+          See them on the test pages:{" "}
+          {links.map((link, i) => (
+            <React.Fragment key={link.href}>
+              {i > 0 && ", "}
+              <a href={link.href}>{link.label}</a>
+            </React.Fragment>
+          ))}
+          .
+        </>
+      ) : (
+        <>
+          See them in <a href="#evidence">the comparisons below</a>.
+        </>
+      )}
+    </p>
   );
 }

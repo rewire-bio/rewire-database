@@ -19,7 +19,7 @@ import { originDescription, originLabel } from "../../lib/result-origin";
 import { generateLeaderboardItemListJsonLd } from "../../lib/catalogue-seo";
 import { safeJsonLd } from "../../lib/catalogue-sharing";
 import { type DisplayLeaderboard } from "../../lib/use-case-collapse";
-import { CollapsedListNotice } from "./CollapsedListNotice";
+import { CollapsedListNotice, CollapsedNotModelsNotice } from "./CollapsedListNotice";
 
 export type { BiologicalModelRankingRow, LeaderboardResult, OperationalTelemetry, RankingProtocol };
 
@@ -623,18 +623,19 @@ export function UnifiedLeaderboard({
             <summary>
               {unrankedTotal} {unrankedTotal === 1 ? "tool is" : "tools are"} evaluated elsewhere in this use case but not on this protocol, so not ranked
             </summary>
-            <ul>
-              {board.unranked.map((m) => (
-                <li key={m.model_id}>
-                  <Link href={m.model_href} prefetch={false}>{m.model_name}</Link>{" "}
-                  <span className={styles.monoValue}>{`(${m.coverage.evaluated} of ${m.coverage.relevant} comparisons)`}</span>
-                </li>
-              ))}
-            </ul>
+            {board.unranked.length > 0 && (
+              <ul>
+                {board.unranked.map((m) => (
+                  <li key={m.model_id}>
+                    <Link href={m.model_href} prefetch={false}>{m.model_name}</Link>{" "}
+                    <span className={styles.monoValue}>{`(${m.coverage.evaluated} of ${m.coverage.relevant} comparisons)`}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
             {board.collapsedUnranked && (
-              <CollapsedListNotice
+              <CollapsedNotModelsNotice
                 notice={board.collapsedUnranked}
-                as="p"
                 className={styles.protocolNote}
                 testId="leaderboard-unranked-collapsed"
               />

@@ -251,6 +251,8 @@ describe("comparison, leaderboard and board collapsing", () => {
     expect(html).toContain(`Showing 21 of 120 entries: the top ${COLLAPSE_TOP_COUNT} and any that are a model in this database.`);
     expect(html).toContain('href="/database/protocol/prot-vcc/?return_to=%2Fuse-cases%2Ftest%2F"');
     expect(html).toContain("See all 120 on");
+    expect(html).not.toContain("Showing the top 10");
+    expect(html).not.toContain("Show all 21 rows");
     expect(html).not.toMatch(/non-model|unranked|entries with no model record/i);
   });
 
@@ -301,43 +303,119 @@ describe("comparison, leaderboard and board collapsing", () => {
     expect(lbHtml).toContain("See all 1,048 on");
     expect(lbHtml).toContain("/database/protocol/prot-vcc/");
 
-    // Direct call to generateLeaderboardItemListJsonLd on the uncollapsed 1,048 rows also caps elements at top 20 with full numberOfItems.
+    // Shared generateLeaderboardItemListJsonLd does not cap rows on its own (homepage boards keep all rows);
+    // callers such as the use-case page slice rows and pass totalItems when collapsing.
     const directJsonLd = generateLeaderboardItemListJsonLd({
       name: "Full board",
       description: "Full board",
       rows: fullBoard.rows,
     });
     expect(directJsonLd.numberOfItems).toBe(1048);
-    expect(directJsonLd.itemListElement).toHaveLength(COLLAPSE_TOP_COUNT);
+    expect(directJsonLd.itemListElement).toHaveLength(1048);
     expect(directJsonLd.itemListElement[0].name).toBe("True First Model [sub 1]");
   });
 
-  it("collapses evaluated-elsewhere list over 100 entries while keeping linked models and full summary count", () => {
-    const unranked = Array.from({ length: 105 }, (_, i) => ({
-      model_id: i === 60 ? "model-scvi" : `cfg-${i}`,
-      model_name: i === 60 ? "scVI" : `Config ${i}`,
-      model_href: i === 60 ? "/database/model/model-scvi/" : `/database/configuration/cfg-${i}/`,
+  it("never collapses evaluated-elsewhere by position when not-a-model entries are 100 or fewer", () => {
+    const unranked = Array.from({ length: 154 }, (_, i) => ({
+      model_id: `tool-${i}`,
+      model_name: `Tool ${i}`,
+      model_href: `/database/configuration/tool-${i}/`,
       coverage: { evaluated: 1, relevant: 2 },
     }));
-    const board: LeaderboardResult = { ...VARIANT_BOARD, unranked };
-    const collapsed = collapseLeaderboardForPage(board, { lookup });
-    expect(collapsed.unranked).toHaveLength(COLLAPSE_TOP_COUNT + 1);
-    expect(collapsed.unranked.some((u) => u.model_id === "model-scvi")).toBe(true);
-    expect(collapsed.collapsedUnranked?.totalCount).toBe(105);
-
-    const html = renderToStaticMarkup(<UnifiedLeaderboard boards={[collapsed]} emitJsonLd={false} />);
-    expect(html).toContain("105 tools are evaluated elsewhere");
-    expect(html).toContain("Showing 21 of 105 entries: the first 20 and any that are a model in this database.");
-    expect(html).toContain("84 more are not listed here.");
-  });
-
-  it("shows first 20 not_ranked entries and count of the rest on UseCaseBoard when over 100", () => {
-    const notRanked = Array.from({ length: 123 }, (_, i) => ({
-      model_id: `sub-${i}`,
-      name: `Submission ${i}`,
+    const boardNotRanked = Array.from({ length: 22 }, (_, i) => ({
+      model_id: `tool-${i}`,
+      name: `Tool ${i}`,
       reason: "not a model record" as const,
       study_ids: ["s1"],
     }));
+    const board: LeaderboardResult = { ...VARIANT_BOARD, unranked };
+    const collapsed = collapseLeaderboardForPage(board, { lookup, boardNotRanked });
+    expect(collapsed.unranked).toHaveLength(154);
+    expect(collapsed.collapsedUnranked).toBeUndefined();
+
+    const html = renderToStaticMarkup(<UnifiedLeaderboard boards={[collapsed]} emitJsonLd={false} />);
+    expect(html).toContain("154 tools are evaluated elsewhere");
+    expect(html).toContain("Tool 153");
+    expect(html).not.toContain("not listed");
+  });
+
+  it("collapses not-a-model entries in evaluated-elsewhere when more than 100 appear there, linking protocol pages", () => {
+    const named = Array.from({ length: 15 }, (_, i) => ({
+      model_id: `named-${i}`,
+      model_name: `Named Tool ${i}`,
+      model_href: `/database/model/named-${i}/`,
+      coverage: { evaluated: 1, relevant: 2 },
+    }));
+    const notModels = Array.from({ length: 105 }, (_, i) => ({
+      model_id: `sub-${i}`,
+      model_name: `Submission ${i}`,
+      model_href: `/database/configuration/sub-${i}/`,
+      coverage: { evaluated: 1, relevant: 2 },
+    }));
+    const boardNotRanked = notModels.map((item) => ({
+      model_id: item.model_id,
+      name: item.model_name,
+      reason: "not a model record" as const,
+      study_ids: ["s1"],
+    }));
+    const comp = comparisonWith(
+      notModels.map((item) => row(item.model_id, item.model_name, 0.5)),
+    );
+    const board: LeaderboardResult = { ...VARIANT_BOARD, unranked: [...notModels, ...named] };
+    const collapsed = collapseLeaderboardForPage(board, {
+      lookup,
+      boardNotRanked,
+      comparisons: [comp],
+      returnTo: "/use-cases/test/",
+    });
+    expect(collapsed.unranked.map((u) => u.model_id)).toEqual(named.map((n) => n.model_id));
+    expect(collapsed.collapsedUnranked).toEqual({
+      count: 105,
+      totalCount: 120,
+      protocolLinks: [
+        {
+          label: "Challenge Protocol",
+          href: "/database/protocol/prot-vcc/?return_to=%2Fuse-cases%2Ftest%2F",
+        },
+      ],
+    });
+
+    const html = renderToStaticMarkup(<UnifiedLeaderboard boards={[collapsed]} emitJsonLd={false} />);
+    expect(html).toContain("120 tools are evaluated elsewhere");
+    for (let i = 0; i < 15; i++) expect(html).toContain(`Named Tool ${i}`);
+    expect(html).not.toContain("Submission 0");
+    expect(html).toContain("105 entries that are not models in this database are not listed.");
+    expect(html).toContain('href="/database/protocol/prot-vcc/?return_to=%2Fuse-cases%2Ftest%2F"');
+  });
+
+  it("shows all non-model-reason entries and collapses all not-a-model entries on UseCaseBoard when over 100", () => {
+    const named = Array.from({ length: 15 }, (_, i) => ({
+      model_id: `named-${i}`,
+      name: `Named Model ${i}`,
+      reason: (i === 14 ? "not compared with the main group" : "one study") as Board["not_ranked"][number]["reason"],
+      study_ids: ["s1"],
+    }));
+    const notModelsA = Array.from({ length: 1000 }, (_, i) => ({
+      model_id: `sub-a-${i}`,
+      name: `Submission A ${i}`,
+      reason: "not a model record" as const,
+      study_ids: ["s1"],
+    }));
+    const notModelsB = Array.from({ length: 69 }, (_, i) => ({
+      model_id: `sub-b-${i}`,
+      name: `Submission B ${i}`,
+      reason: "not a model record" as const,
+      study_ids: ["s2"],
+    }));
+    const compA = comparisonWith(
+      notModelsA.map((m) => row(m.model_id, m.name, 0.5)),
+    );
+    const compB: Comparison = {
+      ...comparisonWith(notModelsB.map((m) => row(m.model_id, m.name, 0.4))),
+      id: "comp-2",
+      title: "Second Benchmark",
+      protocols: [record("prot-second", "protocol", "Second Protocol")],
+    };
     const board: Board = {
       use_case: "test",
       use_case_id: "u-test",
@@ -346,7 +424,7 @@ describe("comparison, leaderboard and board collapsing", () => {
       released_at: "2026-12-01T00:00:00Z",
       method: "bradley-terry",
       summary: "Summary.",
-      counts: { studies: 2, groups: 2, models: 125, ranked: 2, one_study: 0, not_a_model: 123, not_connected: 0, too_few: 0 },
+      counts: { studies: 2, groups: 2, models: 1086, ranked: 2, one_study: 14, not_a_model: 1069, not_connected: 1, too_few: 0 },
       rows: [
         {
           model_id: "m1",
@@ -373,29 +451,36 @@ describe("comparison, leaderboard and board collapsing", () => {
           basis: "several studies",
         },
       ],
-      not_ranked: notRanked,
+      not_ranked: [...notModelsA, ...named, ...notModelsB],
       studies: {
         s1: { source_ids: ["src-1"], dois: ["10.1000/1"] },
         s2: { source_ids: ["src-2"], dois: ["10.1000/2"] },
       },
     };
 
-    const html = renderToStaticMarkup(<UseCaseBoard board={board} record={() => null} returnTo="/use-cases/test/" />);
+    const html = renderToStaticMarkup(
+      <UseCaseBoard board={board} record={() => null} returnTo="/use-cases/test/" comparisons={[compA, compB]} />,
+    );
     expect(html).toContain("Model 1");
     expect(html).toContain("doi:10.1000/1");
-    expect(html).toContain("Submission 0");
-    expect(html).toContain("Submission 19");
-    expect(html).not.toContain("Submission 20");
-    expect(html).toContain("Showing the first 20 of 123 entries. 103 more are not listed here.");
+    for (let i = 0; i < 15; i++) expect(html).toContain(`Named Model ${i}`);
+    expect(html).toContain("Named Model 14: not compared with the main group of models");
+    expect(html).not.toContain("Submission A 0");
+    expect(html).not.toContain("Submission B 0");
+    expect(html).toContain("1,069 entries that are not models in this database are not listed.");
+    expect(html).toContain("See them on the test pages:");
+    expect(html).toContain('href="/database/protocol/prot-vcc/?return_to=%2Fuse-cases%2Ftest%2F"');
+    expect(html).toContain('href="/database/protocol/prot-second/?return_to=%2Fuse-cases%2Ftest%2F"');
   });
 
-  it("handles singular remaining count in CollapsedListNotice", () => {
+  it("always includes a link in CollapsedListNotice when href is absent", () => {
     const html = renderToStaticMarkup(
       <CollapsedListNotice
-        notice={{ shownCount: 100, totalCount: 101, topCount: 20, ranked: false, includesLinkedModels: true }}
+        notice={{ shownCount: 20, totalCount: 101, topCount: 20, ranked: true, includesLinkedModels: true }}
         as="p"
       />,
     );
-    expect(html).toContain("1 more is not listed here.");
+    expect(html).toContain('href="#evidence"');
+    expect(html).not.toContain("not listed here");
   });
 });

@@ -133,12 +133,6 @@ describe("order across studies", () => {
     expect(text(notRanked)).toContain("Not ranked (34 models)");
     expect(text(notRanked)).toContain("AlphaGenome Variant Impact (AVI): compared in one study only");
     expect(text(notRanked)).toContain("DNABERT-2 (Acceptor classification): not a model record");
-    const withDisconnected = boardOf("splicing-follow-up");
-    withDisconnected.not_ranked = [
-      ...withDisconnected.not_ranked,
-      { model_id: "isolated", name: "Isolated model", reason: "not compared with the main group", study_ids: ["s1"] },
-    ];
-    expect(text(render(withDisconnected))).toContain("Isolated model: not compared with the main group of models");
   });
   it("states the board's summary and what the order is not", () => {
     const words = text(render(boardOf("splicing-follow-up")));
@@ -154,8 +148,62 @@ describe("order across studies", () => {
     expect(html).not.toContain("Show all");
     expect(text(html.split("<tr>")[2])).toMatch(/^1 to 22 GEMME 99% 96% to 100%/);
     const notRanked = text(html.slice(html.indexOf('data-testid="use-case-board-not-ranked"')));
-    expect(notRanked).toContain("Not ranked (123 models)");
-    expect(notRanked).toContain("Showing the first 20 of 123 entries. 103 more are not listed here.");
+    expect(notRanked).toMatch(/: not compared with the main group of models/);
+  });
+  it("shows all 15 named not-ranked entries and counts 1,069 not-a-model entries", () => {
+    const named = Array.from({ length: 15 }, (_, i) => ({
+      model_id: `named-${i}`,
+      name: `Named Model ${i}`,
+      reason: "one study" as const,
+      study_ids: ["s1"],
+    }));
+    const notModels = Array.from({ length: 1069 }, (_, i) => ({
+      model_id: `sub-${i}`,
+      name: `Submission ${i}`,
+      reason: "not a model record" as const,
+      study_ids: ["s1"],
+    }));
+    const base = boardOf("splicing-follow-up");
+    const longBoard: Board = {
+      ...base,
+      not_ranked: [...notModels, ...named],
+    };
+    const comparison = {
+      id: "comp-vcc",
+      title: "Challenge Protocol",
+      endpoint: "Score",
+      columnEndpoints: [],
+      relevance: "proxy" as const,
+      layout: "metrics" as const,
+      headline: { metric: "score", label: "Score", direction: "higher" as const },
+      columns: [],
+      rows: notModels.slice(0, 2).map((m) => ({
+        id: m.model_id,
+        name: m.name,
+        detail: null,
+        parentId: null,
+        methodTypes: [],
+        origin: null,
+        resultIds: [],
+        cells: [],
+      })),
+      origins: [],
+      limitations: [],
+      protocols: [record("prot-vcc", "protocol", "VCC Protocol")],
+      mappingIds: [],
+      legend: [],
+    };
+    const html = renderToStaticMarkup(
+      <UseCaseBoard board={longBoard} record={lookup} returnTo="/use-cases/x/" comparisons={[comparison]} />,
+    );
+    const notRanked = text(html.slice(html.indexOf('data-testid="use-case-board-not-ranked"')));
+    expect(notRanked).toContain("Not ranked (1084 models)");
+    for (let i = 0; i < 15; i++) {
+      expect(notRanked).toContain(`Named Model ${i}: compared in one study only`);
+    }
+    expect(notRanked).not.toContain("Submission 0");
+    expect(notRanked).toContain("1,069 entries that are not models in this database are not listed.");
+    expect(html).toContain('href="/database/protocol/prot-vcc/?return_to=%2Fuse-cases%2Fx%2F"');
   });
 });
 

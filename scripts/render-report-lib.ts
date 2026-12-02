@@ -374,9 +374,15 @@ export function extractPage(body: string, contentType = "text/html"): ExtractedP
   const blocks: string[] = [];
   const broken: BrokenFinding[] = [];
 
-  let currentHeading: string | null = null;
-  let pendingHeading: { level: number; text: string } | null = null;
-  let hasContentSinceHeading = false;
+  const state: {
+    currentHeading: string | null;
+    pendingHeading: { level: number; text: string } | null;
+    hasContentSinceHeading: boolean;
+  } = {
+    currentHeading: null,
+    pendingHeading: null,
+    hasContentSinceHeading: false,
+  };
   let buffer = "";
   let tableDepth = 0;
 
@@ -389,7 +395,7 @@ export function extractPage(body: string, contentType = "text/html"): ExtractedP
   const walk = (node: ParentNode) => {
     for (const child of node.childNodes) {
       if (isTextNode(child)) {
-        if (child.value.trim()) hasContentSinceHeading = true;
+        if (child.value.trim()) state.hasContentSinceHeading = true;
         buffer += child.value;
         continue;
       }
@@ -403,7 +409,7 @@ export function extractPage(body: string, contentType = "text/html"): ExtractedP
       }
 
       if (CONTENT_VOID_ELEMENTS.has(tag)) {
-        hasContentSinceHeading = true;
+        state.hasContentSinceHeading = true;
       }
 
       const headingMatch = /^h([1-6])$/.exec(tag);
@@ -411,15 +417,15 @@ export function extractPage(body: string, contentType = "text/html"): ExtractedP
         flushBuffer();
         const level = Number(headingMatch[1]);
         const text = collapseWhitespace(collectVisibleText(child));
-        if (pendingHeading && !hasContentSinceHeading && level <= pendingHeading.level) {
+        if (state.pendingHeading && !state.hasContentSinceHeading && level <= state.pendingHeading.level) {
           broken.push({
             kind: "empty-heading",
-            detail: `h${pendingHeading.level} "${pendingHeading.text}" has nothing before h${level} "${text}"`,
+            detail: `h${state.pendingHeading.level} "${state.pendingHeading.text}" has nothing before h${level} "${text}"`,
           });
         }
-        pendingHeading = { level, text };
-        hasContentSinceHeading = false;
-        currentHeading = text || currentHeading;
+        state.pendingHeading = { level, text };
+        state.hasContentSinceHeading = false;
+        state.currentHeading = text || state.currentHeading;
         if (level === 1 && h1 === null) h1 = text;
         if (level === 2 || level === 3) headings.push({ level, text });
         if (text) blocks.push(text);
@@ -430,12 +436,12 @@ export function extractPage(body: string, contentType = "text/html"): ExtractedP
         flushBuffer();
         if (tableDepth === 0) {
           const rows = countTableBodyRows(child);
-          const headingLabel = currentHeading ?? "(before first heading)";
+          const headingLabel = state.currentHeading ?? "(before first heading)";
           tables.push({ heading: headingLabel, rows });
           if (rows === 0) {
             broken.push({ kind: "empty-table", detail: headingLabel });
           } else {
-            hasContentSinceHeading = true;
+            state.hasContentSinceHeading = true;
           }
         }
         tableDepth++;
@@ -450,7 +456,7 @@ export function extractPage(body: string, contentType = "text/html"): ExtractedP
         const rowText = collapseWhitespace(collectRowText(child, false));
         if (rowText) {
           blocks.push(rowText);
-          hasContentSinceHeading = true;
+          state.hasContentSinceHeading = true;
         }
         continue;
       }
@@ -469,10 +475,10 @@ export function extractPage(body: string, contentType = "text/html"): ExtractedP
   walk(bodyEl);
   flushBuffer();
 
-  if (pendingHeading && !hasContentSinceHeading) {
+  if (state.pendingHeading && !state.hasContentSinceHeading) {
     broken.push({
       kind: "empty-heading",
-      detail: `h${pendingHeading.level} "${pendingHeading.text}" has nothing after it`,
+      detail: `h${state.pendingHeading.level} "${state.pendingHeading.text}" has nothing after it`,
     });
   }
 
@@ -538,20 +544,21 @@ export function compareHeadings(prHeadings: HeadingEntry[], liveHeadings: Headin
   const commonLive = liveKeyed.filter((h) => prKeys.has(h.key)).map((h) => h.key);
   const inOrderKeys = lcsSet(commonLive, commonPr);
 
+  const liveIndexByKey = new Map(liveKeyed.map((item, idx) => [item.key, idx]));
   const result: HeadingDiffEntry[] = [];
   let liveCursor = 0;
 
   for (const item of prKeyed) {
-    if (liveKeys.has(item.key)) {
-      while (liveCursor < liveKeyed.length && liveKeyed[liveCursor].key !== item.key) {
-        const liveItem = liveKeyed[liveCursor];
-        if (!prKeys.has(liveItem.key)) {
-          result.push({ ...liveItem.entry, status: "removed" });
+    const matchIndex = liveIndexByKey.get(item.key);
+    if (matchIndex !== undefined) {
+      if (matchIndex >= liveCursor) {
+        while (liveCursor < matchIndex) {
+          const liveItem = liveKeyed[liveCursor++];
+          if (!prKeys.has(liveItem.key)) {
+            result.push({ ...liveItem.entry, status: "removed" });
+          }
         }
-        liveCursor++;
-      }
-      if (liveCursor < liveKeyed.length && liveKeyed[liveCursor].key === item.key) {
-        liveCursor++;
+        liveCursor = matchIndex + 1;
       }
       result.push({
         ...item.entry,

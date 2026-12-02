@@ -181,8 +181,8 @@ describe("comparePage", () => {
       { level: 2, text: "Alpha", status: "unchanged" },
       { level: 2, text: "Gamma", status: "unchanged" },
       { level: 2, text: "Beta", status: "moved" },
-      { level: 3, text: "Old", status: "removed" },
       { level: 3, text: "Delta", status: "added" },
+      { level: 3, text: "Old", status: "removed" },
     ]);
   });
 

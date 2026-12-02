@@ -150,6 +150,61 @@ describe("order across studies", () => {
     const notRanked = text(html.slice(html.indexOf('data-testid="use-case-board-not-ranked"')));
     expect(notRanked).toMatch(/: not compared with the main group of models/);
   });
+  it("shows all 15 named not-ranked entries and counts 1,069 not-a-model entries", () => {
+    const named = Array.from({ length: 15 }, (_, i) => ({
+      model_id: `named-${i}`,
+      name: `Named Model ${i}`,
+      reason: "one study" as const,
+      study_ids: ["s1"],
+    }));
+    const notModels = Array.from({ length: 1069 }, (_, i) => ({
+      model_id: `sub-${i}`,
+      name: `Submission ${i}`,
+      reason: "not a model record" as const,
+      study_ids: ["s1"],
+    }));
+    const base = boardOf("splicing-follow-up");
+    const longBoard: Board = {
+      ...base,
+      not_ranked: [...notModels, ...named],
+    };
+    const comparison = {
+      id: "comp-vcc",
+      title: "Challenge Protocol",
+      endpoint: "Score",
+      columnEndpoints: [],
+      relevance: "proxy" as const,
+      layout: "metrics" as const,
+      headline: { metric: "score", label: "Score", direction: "higher" as const },
+      columns: [],
+      rows: notModels.map((m) => ({
+        id: m.model_id,
+        name: m.name,
+        detail: null,
+        parentId: null,
+        methodTypes: [],
+        origin: null,
+        resultIds: [],
+        cells: [],
+      })),
+      origins: [],
+      limitations: [],
+      protocols: [record("prot-vcc", "protocol", "VCC Protocol")],
+      mappingIds: [],
+      legend: [],
+    };
+    const html = renderToStaticMarkup(
+      <UseCaseBoard board={longBoard} record={lookup} returnTo="/use-cases/x/" comparisons={[comparison]} />,
+    );
+    const notRanked = text(html.slice(html.indexOf('data-testid="use-case-board-not-ranked"')));
+    expect(notRanked).toContain("Not ranked (1084 models)");
+    for (let i = 0; i < 15; i++) {
+      expect(notRanked).toContain(`Named Model ${i}: compared in one study only`);
+    }
+    expect(notRanked).not.toContain("Submission 0");
+    expect(notRanked).toContain("1,069 entries that are not models in this database are not listed.");
+    expect(html).toContain('href="/database/protocol/prot-vcc/?return_to=%2Fuse-cases%2Fx%2F"');
+  });
 });
 
 // The page, with the release mocked as in tests/use-case-pages.test.tsx.

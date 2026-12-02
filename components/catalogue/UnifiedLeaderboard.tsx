@@ -18,12 +18,14 @@ import { NOT_RECORDED, licenceLabel, licenceText, shortFact, type OperationalTel
 import { originDescription, originLabel } from "../../lib/result-origin";
 import { generateLeaderboardItemListJsonLd } from "../../lib/catalogue-seo";
 import { safeJsonLd } from "../../lib/catalogue-sharing";
+import { type DisplayLeaderboard } from "../../lib/use-case-collapse";
+import { CollapsedListNotice, CollapsedNotModelsNotice } from "./CollapsedListNotice";
 
 export type { BiologicalModelRankingRow, LeaderboardResult, OperationalTelemetry, RankingProtocol };
 
 export interface UnifiedLeaderboardProps {
   /** One leaderboard per tab, built from the release (lib/release-leaderboard.ts). */
-  boards: LeaderboardResult[];
+  boards: DisplayLeaderboard[];
   /** The use case shown first; defaults to the first board. */
   initialSlug?: string;
   /** The pinned release the boards were built from, named under each board. */
@@ -208,8 +210,9 @@ export function UnifiedLeaderboard({
           ? `Models ranked by ${protocol.metric_label} on ${protocolLabel(protocol)}. Each value links to its result record.`
           : `No ranking for ${title} in this release.`,
         rows: availableRows,
+        totalItems: board?.collapsed?.totalCount,
       }),
-    [title, protocol, availableRows],
+    [title, protocol, availableRows, board?.collapsed?.totalCount],
   );
 
   const searchInputId = `${componentId}-search`;
@@ -256,7 +259,7 @@ export function UnifiedLeaderboard({
 
       {board && availableRows.length > 0 && (
         <p className={styles.protocolNote} data-testid="leaderboard-stats">
-          {boardStatsText(boardStats(board))}
+          {boardStatsText(board.stats ?? boardStats(board))}
           {release && <> Data release {release.id}, published {release.released_at.slice(0, 10)}.</>}
         </p>
       )}
@@ -605,21 +608,41 @@ export function UnifiedLeaderboard({
         </table>
       </div>
 
-      {board && board.unranked.length > 0 && (
-        <details className={styles.unrankedList} data-testid="leaderboard-unranked">
-          <summary>
-            {board.unranked.length} {board.unranked.length === 1 ? "tool is" : "tools are"} evaluated elsewhere in this use case but not on this protocol, so not ranked
-          </summary>
-          <ul>
-            {board.unranked.map((m) => (
-              <li key={m.model_id}>
-                <Link href={m.model_href} prefetch={false}>{m.model_name}</Link>{" "}
-                <span className={styles.monoValue}>{`(${m.coverage.evaluated} of ${m.coverage.relevant} comparisons)`}</span>
-              </li>
-            ))}
-          </ul>
-        </details>
+      {availableRows.length > 0 && board?.collapsed && (
+        <CollapsedListNotice
+          notice={board.collapsed}
+          className={styles.protocolNote}
+          testId="leaderboard-collapsed"
+        />
       )}
+
+      {board && (board.unranked.length > 0 || board.collapsedUnranked) && (() => {
+        const unrankedTotal = board.collapsedUnranked ? board.collapsedUnranked.totalCount : board.unranked.length;
+        return (
+          <details className={styles.unrankedList} data-testid="leaderboard-unranked">
+            <summary>
+              {unrankedTotal} {unrankedTotal === 1 ? "tool is" : "tools are"} evaluated elsewhere in this use case but not on this protocol, so not ranked
+            </summary>
+            {board.unranked.length > 0 && (
+              <ul>
+                {board.unranked.map((m) => (
+                  <li key={m.model_id}>
+                    <Link href={m.model_href} prefetch={false}>{m.model_name}</Link>{" "}
+                    <span className={styles.monoValue}>{`(${m.coverage.evaluated} of ${m.coverage.relevant} comparisons)`}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {board.collapsedUnranked && (
+              <CollapsedNotModelsNotice
+                notice={board.collapsedUnranked}
+                className={styles.protocolNote}
+                testId="leaderboard-unranked-collapsed"
+              />
+            )}
+          </details>
+        );
+      })()}
 
       <footer className={styles.ceilingBanner} aria-label="Baseline Summary">
         {board?.baseline ? (

@@ -20,6 +20,15 @@ import { leaderboardForDetail } from "@/lib/release-leaderboard";
 import { UnifiedLeaderboard } from "@/components/catalogue/UnifiedLeaderboard";
 import { UseCaseBoard } from "@/components/catalogue/UseCaseBoard";
 import { useCaseBoard } from "@/lib/use-case-boards";
+import { recordHref } from "@/lib/omics";
+import {
+  COLLAPSE_THRESHOLD,
+  COLLAPSE_TOP_COUNT,
+  collapseComparisonRows,
+  collapseLeaderboardForPage,
+  prepareComparisonForClient,
+  prepareLeaderboardForClient,
+} from "@/lib/use-case-collapse";
 import { safeJsonLd } from "@/lib/catalogue-sharing";
 import {
   generateLeaderboardItemListJsonLd,
@@ -64,18 +73,29 @@ export default function UseCasePage({ params }: { params: Params }) {
   const leaderboard = leaderboardForDetail(detail, comparisons);
   // The ranked comparison leads the comparisons section, so the page names one primary protocol.
   const rankedId = leaderboard.protocol?.comparison_id;
-  const orderedComparisons = [...comparisons].sort((a, b) =>
-    Number(b.id === rankedId) - Number(a.id === rankedId) || Number(b.rows.length > 1) - Number(a.rows.length > 1));
   const held = heldJudgements(detail.mappings);
   const { query } = buildCatalogue();
+  const lookup = (id: string) => query.record?.(id) ?? null;
   // Verdicts within studies, combined across every test of the use case (null before boards were released).
   const board = useCaseBoard(detail.release_id, entry.slug);
-  const contested = contestedResults(comparisons.flatMap((c) => c.rows.flatMap((r) => r.resultIds)));
-  const anyContested = comparisons.some((c) => c.rows.some((r) => contestingFindings(r.resultIds, contested).length > 0));
-  const tools = toolsCompared(comparisons, (id) => query.record?.(id) ?? null);
   // The established pre-machine-learning method newer methods must beat (a reviewed claim; older releases have none).
   const baseline = entry.baseline;
   const baselineIds = baseline?.method_ids ?? [];
+  const displayComparisons = comparisons.map((c) => collapseComparisonRows(c, { lookup, returnTo: path }));
+  const orderedComparisons = [...displayComparisons].sort((a, b) =>
+    Number(b.id === rankedId) - Number(a.id === rankedId) || Number(b.rows.length > 1) - Number(a.rows.length > 1));
+  const rankedProtocol = orderedComparisons.find((c) => c.id === rankedId)?.protocols[0];
+  const pageLeaderboard = collapseLeaderboardForPage(leaderboard, {
+    lookup,
+    protocolHref: rankedProtocol ? `${recordHref(rankedProtocol)}?return_to=${encodeURIComponent(path)}` : null,
+    boardNotRanked: board?.not_ranked,
+    comparisons,
+    returnTo: path,
+  });
+  const contested = contestedResults(comparisons.flatMap((c) => c.rows.flatMap((r) => r.resultIds)));
+  const anyContested = comparisons.some((c) => c.rows.some((r) => contestingFindings(r.resultIds, contested).length > 0));
+  const primaryComparison = orderedComparisons[0] ? prepareComparisonForClient(orderedComparisons[0], contested) : null;
+  const tools = toolsCompared(displayComparisons, lookup);
   const versusBaseline = baseline ? baselineComparisons(comparisons, baselineIds) : [];
   const baselineSet = new Set(baselineIds);
   const configurations = new Set(comparisons.flatMap((c) => c.rows.map((r) => r.id))).size;
@@ -107,11 +127,16 @@ export default function UseCasePage({ params }: { params: Params }) {
   </dl>;
   const heading = (id: string) => sections.find((section) => section.id === id)!.label;
 
+  const jsonLdRows =
+    leaderboard.rows.length > COLLAPSE_THRESHOLD
+      ? leaderboard.rows.slice(0, COLLAPSE_TOP_COUNT)
+      : leaderboard.rows;
   const itemListJsonLd = generateLeaderboardItemListJsonLd({
     name: `${entry.title} - Biological Model Rankings`,
     description: entry.question,
     url: `https://benchmarks.rewirebio.io${path}`,
-    rows: leaderboard.rows,
+    rows: jsonLdRows,
+    totalItems: leaderboard.rows.length,
   });
 
   const datasetCitations = detail.sources
@@ -162,7 +187,7 @@ export default function UseCasePage({ params }: { params: Params }) {
         {leaderboard.rows.length > 0 && <section id="ranking" className={styles.section}>
           <h2>{heading("ranking")}</h2>
           <UnifiedLeaderboard
-            boards={[leaderboard]}
+            boards={[prepareLeaderboardForClient(pageLeaderboard)]}
             showCategorySwitcher={false}
             emitJsonLd={false}
             testId="use-case-leaderboard"
@@ -170,7 +195,7 @@ export default function UseCasePage({ params }: { params: Params }) {
         </section>}
         {board && <section id="order" className={styles.section}>
           <h2>{heading("order")}</h2>
-          <UseCaseBoard board={board} record={(id) => query.record?.(id) ?? null} returnTo={path} />
+          <UseCaseBoard board={board} record={lookup} returnTo={path} comparisons={comparisons} />
         </section>}
         {baseline && <section id="baseline" className={styles.section}>
           <h2>{heading("baseline")}</h2>
@@ -201,13 +226,12 @@ export default function UseCasePage({ params }: { params: Params }) {
               : "Each table is one study or protocol with its own truth set and scoring. Compare tools within a table, not across tables."}
           </p>
           {anyContested && <p>Rows marked Contested rest on results that other studies disagree with. The results are still shown. See <a href={`/contested/?use_case=${encodeURIComponent(entry.slug)}`}>the disagreements that involve this use case</a> for what disagrees and what we are doing about it.</p>}
-          {orderedComparisons.length > 0 ? (
+          {primaryComparison ? (
             <>
               <UseCaseComparison
-                comparison={orderedComparisons[0]}
+                comparison={primaryComparison}
                 useCasePath={path}
                 baselineIds={baselineIds}
-                contested={contested}
               />
               {orderedComparisons.length > 1 && (
                 <div className={styles.additionalProtocolsNotice}>

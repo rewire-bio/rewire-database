@@ -18,6 +18,8 @@ import {
   type DiscrepancySummary,
   type ResultContest,
 } from "@/lib/discrepancy-helpers";
+import type { DisplayComparison, PreparedComparison, PreparedComparisonRow } from "@/lib/use-case-collapse";
+import { CollapsedListNotice } from "./CollapsedListNotice";
 import DerivedMark from "./DerivedMark";
 import styles from "./UseCases.module.css";
 
@@ -45,7 +47,7 @@ const Value = ({ value }: { value: ShownValue }) => (
  * Embedded disclosures (<details className="moreValues">) and secondary stacks
  * have been eliminated and moved to expandable drawer rows.
  */
-function CellContent({ cell }: { cell: ComparisonCell }) {
+function CellContent({ cell }: { cell: Pick<ComparisonCell, "shown" | "best" | "qualifier"> }) {
   return (
     <>
       <Value value={cell.shown} />
@@ -57,7 +59,7 @@ function CellContent({ cell }: { cell: ComparisonCell }) {
 
 /** Links a row to the unsettled discrepancies between studies in which its results are the
  * disagreeing study's. It flags the results for checking; it does not say which study is right. */
-function Contested({ found }: { found: DiscrepancySummary[] }) {
+function Contested({ found }: { found: Pick<DiscrepancySummary, "id" | "summary">[] }) {
   if (!found.length) return null;
   return (
     <Link
@@ -78,10 +80,10 @@ function Tool({
   contested = [],
   sweepCount,
 }: {
-  row: ComparisonRow;
+  row: AnyComparisonRow;
   href: string;
   baseline: boolean;
-  contested?: DiscrepancySummary[];
+  contested?: Pick<DiscrepancySummary, "id" | "summary">[];
   sweepCount?: number;
 }) {
   return (
@@ -102,10 +104,12 @@ function Tool({
   );
 }
 
+type AnyComparisonRow = ComparisonRow | PreparedComparisonRow;
+
 type ClusteredToolRow = {
   id: string;
-  primary: ComparisonRow;
-  sweeps: ComparisonRow[];
+  primary: AnyComparisonRow;
+  sweeps: AnyComparisonRow[];
 };
 
 export default function UseCaseComparison({
@@ -115,7 +119,7 @@ export default function UseCaseComparison({
   contested = {},
   expandedRowId,
 }: {
-  comparison: Comparison;
+  comparison: Comparison | DisplayComparison | PreparedComparison;
   useCasePath: string;
   baselineIds?: string[];
   /** The discrepancies each result takes part in (lib/discrepancies contestedResults). */
@@ -139,10 +143,16 @@ export default function UseCaseComparison({
   };
 
   const baselines = new Set(baselineIds);
-  const flags = (r: ComparisonRow) => contestingFindings(r.resultIds ?? [], contested);
+  const contestedByRow = "contestedByRow" in comparison ? comparison.contestedByRow : undefined;
+  const secondaryDict = "secondaryDict" in comparison ? comparison.secondaryDict : undefined;
+  const collapsed = "collapsed" in comparison ? comparison.collapsed : undefined;
+  const flags = (r: AnyComparisonRow): Pick<DiscrepancySummary, "id" | "summary">[] =>
+    contestedByRow
+      ? (contestedByRow[r.id] ?? [])
+      : contestingFindings(r.resultIds ?? [], contested);
   const { headline, layout, rows, columns } = comparison;
   const returnTo = `?return_to=${encodeURIComponent(useCasePath)}`;
-  const href = (row: ComparisonRow) => `/database/configuration/${encodeURIComponent(row.id)}/${returnTo}`;
+  const href = (row: AnyComparisonRow) => `/database/configuration/${encodeURIComponent(row.id)}/${returnTo}`;
 
   // Single reported result layout
   const single = rows.length === 1;
@@ -173,8 +183,9 @@ export default function UseCaseComparison({
     }
   }
 
-  const long = clusteredList.length > LONG_TABLE;
-  const hasNonBaseline = single || rows.some((r) => !isBaselineRow(r, baselines));
+  const long = !collapsed && clusteredList.length > LONG_TABLE;
+  const baseline = (r: AnyComparisonRow) => isBaselineRow(r as ComparisonRow, baselines);
+  const hasNonBaseline = single || rows.some((r) => !baseline(r));
   const highlighted = rows.some((row) => row.cells.some((cell) => cell.best));
 
   const renderRowItem = (item: ClusteredToolRow) => {
@@ -210,7 +221,7 @@ export default function UseCaseComparison({
                 <Tool
                   row={r}
                   href={href(r)}
-                  baseline={hasNonBaseline && isBaselineRow(r, baselines)}
+                  baseline={hasNonBaseline && baseline(r)}
                   contested={flags(r)}
                   sweepCount={sweeps.length > 1 ? sweeps.length : undefined}
                 />
@@ -238,12 +249,18 @@ export default function UseCaseComparison({
                   <div className={styles.drawerCard}>
                     <h4>Secondary Metrics</h4>
                     <dl className={styles.drawerDl}>
-                      {secondaryMetrics.map((s, idx) => (
-                        <React.Fragment key={idx}>
-                          <dt title={s.title}>{s.label}:</dt>
-                          <dd className={styles.nowrap}>{s.text}</dd>
-                        </React.Fragment>
-                      ))}
+                      {secondaryMetrics.map((s, idx) => {
+                        const ref = "ref" in s ? s.ref : undefined;
+                        const entry = ref !== undefined ? secondaryDict?.[ref] : undefined;
+                        const label = entry?.label ?? ("label" in s ? s.label : "");
+                        const title = entry?.title ?? ("title" in s ? s.title : undefined);
+                        return (
+                          <React.Fragment key={idx}>
+                            <dt title={title}>{label}:</dt>
+                            <dd className={styles.nowrap}>{s.text}</dd>
+                          </React.Fragment>
+                        );
+                      })}
                     </dl>
                   </div>
                 )}
@@ -369,7 +386,7 @@ export default function UseCaseComparison({
             <Tool
               row={rows[0]}
               href={href(rows[0])}
-              baseline={isBaselineRow(rows[0], baselines)}
+              baseline={baseline(rows[0])}
               contested={flags(rows[0])}
             />
           </p>
@@ -417,6 +434,14 @@ export default function UseCaseComparison({
             </details>
           )}
         </>
+      )}
+
+      {collapsed && (
+        <CollapsedListNotice
+          notice={collapsed}
+          className={styles.notice}
+          testId="comparison-collapsed"
+        />
       )}
 
       {comparison.legend.length > 0 && (

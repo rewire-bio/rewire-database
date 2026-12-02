@@ -286,6 +286,7 @@ export interface LeaderboardItemListOptions {
   name: string;
   description: string;
   rows: readonly LeaderboardItemRowInput[];
+  totalItems?: number;
   url?: string;
   baseUrl?: string;
 }
@@ -327,9 +328,11 @@ export function generateLeaderboardItemListJsonLd({
   name,
   description,
   rows,
+  totalItems,
   url,
   baseUrl = DEFAULT_ORIGIN,
 }: LeaderboardItemListOptions): SchemaItemList {
+  const numberOfItems = totalItems ?? rows.length;
   const itemListElement: SchemaListItem[] = rows.map((row, index) => {
     const canonicalUrl = `${baseUrl}${row.model_href ?? `/database/configuration/${encodeURIComponent(row.model_id)}/`}`;
 
@@ -375,7 +378,7 @@ export function generateLeaderboardItemListJsonLd({
     "@type": "ItemList",
     name,
     description,
-    numberOfItems: rows.length,
+    numberOfItems,
     itemListElement,
   };
 

@@ -37,6 +37,7 @@ const full = process.argv.includes("--full");
 // scripts/build-web.mjs OUTPUT and ENTRYPOINT (that module has top-level await).
 const OUTPUT = "build/web", ENTRYPOINT = "runtime/scripts/server-entry.mjs";
 const SERVER_NODE_FLAGS = ["--max-old-space-size=768"];
+const MAX_USE_CASE_HTML_BYTES = 3_000_000;
 const PORT = 8793;
 const ORIGIN = "https://benchmarks.rewirebio.io";
 const origin = `http://127.0.0.1:${PORT}`;
@@ -111,12 +112,27 @@ async function main() {
     const home = await html("/");
     failures.push(...checkPageMetadata(home, { path: "/", canonical: `${ORIGIN}/`, indexable: true, inSitemap: true, social: true, website: true }, sitemap.urls));
     assert.ok(home.includes('id="mfass-v1"') && home.includes('href="/use-cases/"'), "Home navigation");
-    const useCase = useCaseSlugs(catalogue)[0];
     for (const pathname of ["/models/", "/models/page/2/", "/models/reach/", "/benchmarks/", "/evidence/", "/coverage/", "/use-cases/",
       "/investigations/", "/contested/", "/runs/mfass-v2/", "/updates/", "/agents/", "/agents/api/", "/licence/", "/independence/",
-      ...(useCase ? [`/use-cases/${useCase}/`] : []), ...contestedPaths().slice(0, 1),
+      ...contestedPaths().slice(0, 1),
       ...getResearch(catalogue).investigations.slice(0, 1).map((report) => `/investigations/${report.id}/`)])
       assert.match(await html(pathname), new RegExp(`<link rel="canonical" href="https://benchmarks\\.rewirebio\\.io${pathname}"`), pathname);
+    // Every use-case page and primary alias must render within the HTML ceiling.
+    const useCasePaths = [...new Set([...useCaseSlugs(catalogue).map((slug) => `/use-cases/${slug}/`), ...PRIMARY_USE_CASE_PATHS])];
+    const useCaseSizes: { path: string; bytes: number }[] = [];
+    for (const pathname of useCasePaths) {
+      const page = await html(pathname);
+      assert.match(page, new RegExp(`<link rel="canonical" href="https://benchmarks\\.rewirebio\\.io${pathname}"`), pathname);
+      const bytes = Buffer.byteLength(page);
+      useCaseSizes.push({ path: pathname, bytes });
+      if (bytes > MAX_USE_CASE_HTML_BYTES)
+        failures.push(`Use-case page exceeds ${MAX_USE_CASE_HTML_BYTES} bytes: ${pathname} (${bytes} bytes)`);
+    }
+    useCaseSizes.sort((a, b) => b.bytes - a.bytes || a.path.localeCompare(b.path));
+    if (useCaseSizes.length) {
+      console.log(JSON.stringify({ use_case_pages: useCaseSizes.length, max_use_case_html_bytes: useCaseSizes[0] }));
+      for (const entry of useCaseSizes) console.log(`  ${entry.bytes}\t${entry.path}`);
+    }
     for (const pathname of ["/literature/", `/${DOMAINS[0].id}/`, `/literature/papers/${getLiterature().papers[0].id}/`])
       assert.match(await html(pathname), /<link rel="canonical" href="https:\/\/benchmarks\.rewirebio\.io\//, pathname);
     assert.match(await (await get("/updates/feed.xml")).text(), /<feed/);

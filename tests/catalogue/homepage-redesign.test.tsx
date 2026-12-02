@@ -30,7 +30,8 @@ describe("Homepage Redesign (TC-HP-01 to TC-HP-08)", () => {
     expect(html).toContain("Independent Benchmarks for Biological Models");
     expect(html).not.toMatch(/Artificial Analysis/i);
     expect(html).toContain("The Independent Standard for Biological AI");
-    expect(html).toContain("Which biological model works best for your task?");
+    expect(html).toContain("Which model for which job, ordered across every published study that compared them. Every number links to its source.");
+    expect(html).not.toContain("one protocol at a time");
     expect(html).toContain("Per-Use-Case Rankings");
     expect(html).toContain("Protocol Baselines");
     expect(html).toContain("Independence and Coverage");

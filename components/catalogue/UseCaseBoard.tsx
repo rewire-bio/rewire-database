@@ -121,15 +121,15 @@ export function UseCaseBoard({
   return (
     <div className={styles.board} data-testid="use-case-board">
       <p>
-        This order combines what each study shows about the models it tested side by side: which did better on the
+        This ranking combines what each study shows about the models it tested side by side: which did better on the
         same data and metric. It gives no score on any benchmark metric, and it does not say what would happen if every
         model were run on one test. Each row pools a model&apos;s versions and sizes.
       </p>
       <p className={styles.muted}>
-        {board.summary} Based on {plural(counts.models, "model")} in {plural(counts.groups, "comparison group")} from{" "}
-        {plural(counts.studies, "study", "studies")}.
+        Ranks {plural(counts.ranked, "model")} compared in two or more of the {plural(counts.studies, "study", "studies")}.
+        {board.not_ranked.length > 0 && " Everything else the studies compared is listed under Not ranked, with the reason."}
       </p>
-      <div className={styles.tableWrap} tabIndex={0} role="region" aria-label={`Order across studies for ${board.title}`}>
+      <div className={styles.tableWrap} tabIndex={0} role="region" aria-label={`Ranking across studies for ${board.title}`}>
         <table className={styles.table}>
           <caption className={styles.srOnly}>Models for {board.title}, ordered by the comparisons studies made between them</caption>
           <thead>

@@ -59,10 +59,7 @@ export function boardsForRecord(releaseId: string, id: string): { board: Board; 
   });
 }
 
-/** "1 to 3", or one number when the position is settled. */
-export function positionText([best, worst]: BoardRow["positions"]): string {
-  return best === worst ? String(best) : `${best} to ${worst}`;
-}
+export { placesText as positionText } from "./use-case-headline";
 
 const percent = (share: number) => Math.round(share * 100);
 

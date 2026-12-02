@@ -10,7 +10,7 @@ import { homeLeaderboards } from "@/lib/release-leaderboard";
 import { UnifiedLeaderboard } from "@/components/catalogue/UnifiedLeaderboard";
 import HowToCite from "@/components/catalogue/HowToCite";
 import { GeoTakeaway } from "@/components/catalogue/GeoTakeaway";
-import { generateHomepageTakeaway } from "@/lib/geo-takeaway";
+import { SINGLE_TEST_HEADING, homepageTakeaway, headlineForUseCase } from "@/lib/use-case-headline";
 import Explorer from "./database/Explorer";
 import PageHeader from "@/components/PageHeader";
 import styles from "./database/database.module.css";
@@ -21,14 +21,15 @@ import AgentConnect from "@/components/AgentConnect";
 import { contestedList } from "@/lib/discrepancies";
 import { HOME_NOTICE } from "@/lib/home-notice";
 import contested from "@/components/catalogue/Contested.module.css";
-import { releaseBoardsFile } from "@/lib/use-case-boards";
+import { releaseBoards, releaseBoardsFile } from "@/lib/use-case-boards";
 import { homeReach, reachFromBoardsFile } from "@/lib/model-reach";
 import { ModelReachMatrix } from "@/components/catalogue/ModelReach";
 
+const HERO = "Which model for which job, ordered across every published study that compared them. Every number links to its source.";
+
 const pageMetadata = {
   title: "Independent Benchmarks for Biological Models | rewirebio.io",
-  description:
-    "Which biological model works best for your task? Published benchmark results ranked per biological use case on one protocol at a time, each linked to its source, with baselines where the same study scores them.",
+  description: HERO,
   alternates: { canonical: "https://benchmarks.rewirebio.io/" },
 };
 export const metadata: Metadata = {
@@ -44,7 +45,7 @@ const HOME_PILLARS = [
   {
     src: "/images/pillars/use-case-rankings.png",
     title: "Per-Use-Case Rankings",
-    description: "No composite scores; models ranked within one protocol per use case.",
+    description: "No composite score: models are ranked per use case from the side-by-side comparisons inside each study.",
   },
   {
     src: "/images/pillars/protocol-baselines.png",
@@ -70,6 +71,9 @@ export default function BenchmarksPage() {
 
   // The lead use cases that have a ranking in this release, built from the release at render time.
   const boards = homeLeaderboards();
+  // Each card leads with the use case's ranking across studies (lib/use-case-headline.ts).
+  const orders = releaseBoards(catalogue.release_id);
+  const headlines = boards.map((leaderboard) => headlineForUseCase({ leaderboard, board: orders?.get(leaderboard.use_case_slug) }));
   const fullReach = reachFromBoardsFile(releaseBoardsFile(catalogue.release_id), (id) => query.record(id)?.kind ?? null);
   const topReach = homeReach(fullReach.rows, fullReach.columns, 8);
 
@@ -85,7 +89,7 @@ export default function BenchmarksPage() {
           `Release ${catalogue.released_at.slice(0, 10)}`,
         ]}
         title="Independent Benchmarks for Biological Models"
-        intro="Which biological model works best for your task? Published benchmark results ranked per biological use case, on one protocol at a time, each linked to the source it was taken from."
+        intro={HERO}
       >
         <nav className={styles.journeys} aria-label="Ways to start">
           {useCases > 0 && (
@@ -152,13 +156,17 @@ export default function BenchmarksPage() {
             <span className={styles.sectionKicker}>Use-case Leaderboards</span>
             <h2 id="leaderboard-heading">Biological Model Rankings</h2>
             <p className={styles.sectionIntro}>
-              Each tab ranks models on one protocol of a use case, from the published results in this release. A tab marked Proxy ranks on a protocol that reviewers judged a proxy for the use case, not a direct test of it. Open a row for its source, review status and baseline.
+              Each card shows the top of a use case&apos;s ranking across every published study that compared the models, with the range of places the studies support.
             </p>
           </div>
           <GeoTakeaway
-            data={generateHomepageTakeaway(boards)}
+            data={homepageTakeaway(headlines)}
             testId="home-geo-takeaway"
           />
+          <h3>{SINGLE_TEST_HEADING}</h3>
+          <p className={styles.sectionIntro}>
+            Each tab ranks models on one test of a use case, from one study&apos;s published results in this release. A tab marked Proxy ranks on a test that reviewers judged a proxy for the use case, not a direct test of it. Open a row for its source, review status and baseline.
+          </p>
           <UnifiedLeaderboard
             boards={boards}
             release={{ id: catalogue.release_id, released_at: catalogue.released_at }}

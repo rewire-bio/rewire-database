@@ -13,6 +13,8 @@ import { rankingsForRecord } from "@/lib/release-leaderboard";
 import { generateModelSoftwareApplicationJsonLd } from "@/lib/catalogue-seo";
 import { GeoTakeaway } from "@/components/catalogue/GeoTakeaway";
 import { generateModelTakeaway } from "@/lib/geo-takeaway";
+import { boardsForRecord } from "@/lib/use-case-boards";
+import { ORDER_HEADING, positionsLabel } from "@/lib/use-case-headline";
 import UseCaseBacklinks from "@/components/catalogue/UseCaseBacklinks";
 import HowToCite from "@/components/catalogue/HowToCite";
 import { recordHref, displayValue, safeSourceUrl, type OmicsRecord } from "@/lib/omics";
@@ -192,6 +194,8 @@ export function PredictiveEntityDetail({ detail }: { detail: RecordDetail }) {
     .find((id) => openFindingsForSystem(id).length > 0);
   const disagreements = comparedAs ? openFindingsForSystem(comparedAs).length : 0;
   const kindLabel = singularKindLabels[record.kind].toLowerCase();
+  // The use cases whose ranking across studies includes this model; its single-test results follow them.
+  const orders = record.kind === "model" ? boardsForRecord(catalogue.release_id, record.id) : [];
   return (
     <>
       <header className="page-head" id="finding">
@@ -274,6 +278,7 @@ export function PredictiveEntityDetail({ detail }: { detail: RecordDetail }) {
             sections={[
               ...(hasLinked ? [{ id: "results", label: "Results" }] : []),
               { id: "overview", label: "Overview" },
+              ...(orders.length ? [{ id: "rankings", label: ORDER_HEADING }] : []),
               ...(hasResults && !hasLinked ? [{ id: "results", label: "Results" }] : []),
               ...(hasUnattributed ? [{ id: "linked-results", label: "More results" }] : []),
               { id: "use-model", label: `Use this ${kindLabel}` },
@@ -294,7 +299,23 @@ export function PredictiveEntityDetail({ detail }: { detail: RecordDetail }) {
               )
             }
           />
-          {/* Model GEO Takeaway */}
+          {orders.length > 0 && (
+            <section className={styles.section} id="rankings" data-testid="model-orders">
+              <h2>{ORDER_HEADING}</h2>
+              <p>
+                Where {catalogueText(record.name)} places in each use case, ranked across every published study that compared it with other models. A range such as 1 to 3 means the studies support any of those places.
+              </p>
+              <ul>
+                {orders.map(({ board, row }) => (
+                  <li key={board.use_case}>
+                    <Link href={`/use-cases/${board.use_case}/#order`}>{catalogueText(board.title)}</Link>: {positionsLabel(row.positions)} of {board.rows.length}, across {board.counts.studies} studies
+                    {row.basis === "mostly one study" && "; most of its comparisons come from one study"}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {/* Model GEO Takeaway: its single-test results */}
           {record.kind === "model" && (
             <GeoTakeaway
               data={generateModelTakeaway(record, rankingsForRecord(record.id), telemetryFromRecord(record))}

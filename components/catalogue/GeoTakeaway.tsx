@@ -40,9 +40,18 @@ export function GeoTakeaway({
           <p className={styles.srOnly}>{primaryStatement}</p>
           <div className={styles.highlightsGrid}>
             {highlights.map((item) => (
-              <div key={item.label} className={styles.highlightCard}>
-                <span className={styles.highlightLabel}>{item.label}</span>
+              <div key={item.label} className={styles.highlightCard} data-testid={item.rows ? "order-card" : undefined}>
+                <span className={styles.highlightLabel}>{item.href ? <a href={item.href}>{item.label}</a> : item.label}</span>
                 <strong className={styles.highlightValue}>{item.value}</strong>
+                {item.rows && (
+                  <ol className={styles.highlightRows}>
+                    {item.rows.map((row) => (
+                      <li key={row.name}>
+                        <span className={styles.highlightPosition}>{row.position}</span> {row.name}
+                      </li>
+                    ))}
+                  </ol>
+                )}
                 <span className={styles.highlightSub}>{item.subtext}</span>
               </div>
             ))}

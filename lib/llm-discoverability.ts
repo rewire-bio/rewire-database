@@ -9,6 +9,8 @@
 import { protocolLabel, REVIEW_STATUS_LABELS, type LeaderboardResult } from "./use-case-leaderboard";
 import { ORIGIN_DESCRIPTIONS, ORIGIN_NOT_RECORDED_DESCRIPTION } from "./result-origin";
 import { leadStatement } from "./geo-takeaway";
+import type { Board } from "./boards";
+import { ORDER_HEADING, SINGLE_TEST_HEADING, headlineSentence, placesText, headlineForUseCase, type UseCaseHeadline } from "./use-case-headline";
 import {
   SITE,
   pluginCommands,
@@ -21,26 +23,40 @@ import {
   trpcPath,
 } from "./agent-connect";
 
-const ranked = (leaderboards: readonly LeaderboardResult[]) => leaderboards.filter((b) => b.protocol && b.rows.length);
+/** The release's boards (rankings across studies) by use-case slug; absent for releases made before boards. */
+export type Orders = ReadonlyMap<string, Board> | null | undefined;
+
+/** Each use case with either ranking, its ranking across studies first (lib/use-case-headline.ts). */
+const headlines = (leaderboards: readonly LeaderboardResult[], orders: Orders): UseCaseHeadline[] =>
+  leaderboards.map((leaderboard) => headlineForUseCase({ leaderboard, board: orders?.get(leaderboard.use_case_slug) })).filter((h) => h.lead !== "none");
+const orderApi = (slug: string) => `${SITE}/api/v1/use-cases/${slug}/order/`;
+/** "10 models ranked from 10 studies; top rows Pangolin (1 to 5), AlphaGenome (1 to 8), SpliceAI (1 to 5)" */
+const orderTop = (board: Board) =>
+  `${board.rows.length} models ranked from ${board.counts.studies} studies; top rows ${board.rows.slice(0, 3).map((r) => `${r.name} (${placesText(r.positions)})`).join(", ")}`;
+const singleTestLine = (b: LeaderboardResult) =>
+  `${b.rows.length} tools ranked on ${protocolLabel(b.protocol!)} (${b.protocol!.metric_label}, ${b.protocol!.direction} is better)${b.protocol!.relevance === "proxy" ? ", a proxy protocol" : ""}`;
 const resultUrl = (id: string) => `${SITE}/database/result/${encodeURIComponent(id)}/`;
 const cell = (text: string) => text.replace(/\|/g, "\\|").replace(/\s+/g, " ");
 
 /**
  * 1. Generates concise index conforming strictly to llmstxt.org specification.
  */
-export function generateLlmsTxt(releaseId: string, allLeaderboards: readonly LeaderboardResult[] = []): string {
-  const leaderboards = ranked(allLeaderboards);
+export function generateLlmsTxt(releaseId: string, allLeaderboards: readonly LeaderboardResult[] = [], orders?: Orders): string {
+  const leaderboards = headlines(allLeaderboards, orders);
   return `# Biological model benchmark database
 
-> Reviewed published results for DNA, RNA, protein and cell models, with sources, review status and run recipes. Every figure links to the published source it was taken from. Each use case is ranked on one protocol at a time, never across protocols.
+> Reviewed published results for DNA, RNA, protein and cell models, with sources, review status and run recipes. Every figure links to the published source it was taken from. Each use case leads with a ranking across studies: models ordered from the side-by-side comparisons inside every published study that compared them, with the range of places those comparisons support. A second ranking shows one study's result on one test.
 
 Release ${releaseId}. Site: ${SITE}/
 
 ${leaderboards.length ? `## Use-case leaderboards
-${leaderboards.map((b) => `- [${b.use_case_title}](${SITE}${b.use_case_href}): ${b.rows.length} tools ranked on ${protocolLabel(b.protocol!)} (${b.protocol!.metric_label}, ${b.protocol!.direction} is better)${b.protocol!.relevance === "proxy" ? ", a proxy protocol" : ""}.`).join("\n")}
+${leaderboards.map(({ leaderboard: b, board }) => `- [${b.use_case_title}](${SITE}${b.use_case_href}): ${[
+    board ? `${ORDER_HEADING}: ${orderTop(board)} (${orderApi(b.use_case_slug)}).` : `${ORDER_HEADING}: none.`,
+    b.rows.length ? `${SINGLE_TEST_HEADING}: ${singleTestLine(b)}.` : "",
+  ].filter(Boolean).join(" ")}`).join("\n")}
 
 ## Full Knowledge Base
-- [Full Benchmark Knowledge Base](${SITE}/llms-full.txt): every use-case ranking table, with each value's result record, source, review status and origin.
+- [Full Benchmark Knowledge Base](${SITE}/llms-full.txt): every use case's ranking across studies, then its single-test ranking table with each value's result record, source, review status and origin.
 
 ` : ""}## Use cases
 - [All use cases](${SITE}/use-cases/): each page lists the published comparisons for that use case, with their sources.
@@ -54,8 +70,11 @@ ${leaderboards.map((b) => `- [${b.use_case_title}](${SITE}${b.use_case_href}): $
 - [Knowledge Graph Manifest](${SITE}/agents/kg-manifest.json): RDF knowledge graph bundle with discrepancy verification queries.
 
 ${leaderboards.length ? `## Key Benchmark Quick Facts
-Each line is the best reported value on the protocol a use case is ranked on, with the result record it comes from.
-${leaderboards.map((b) => `- ${b.use_case_title}: ${leadStatement(b)} (${resultUrl(b.rows[0].source_record_id)}).`).join("\n")}
+Each line says which models could be first in the use case's ranking across studies, then the best reported value on the one test its single-test ranking uses, with the result record it comes from.
+${leaderboards.map((h) => `- ${h.title}: ${[
+    h.board ? `${ORDER_HEADING}: ${headlineSentence(h).replace(`For "${h.title}", `, "")}` : "",
+    h.leaderboard.rows.length ? `${SINGLE_TEST_HEADING}: ${leadStatement(h.leaderboard)} (${resultUrl(h.leaderboard.rows[0].source_record_id)}).` : "",
+  ].filter(Boolean).join(" ")}`).join("\n")}
 
 ` : ""}## Connect your agent
 
@@ -108,10 +127,10 @@ ${discrepancyQueries.map((q) => `  - ${q.name}: ${q.params}. Returns ${q.returns
 /**
  * 2. Generates companion full knowledge base (/llms-full.txt) with complete ranking tables.
  */
-export function generateLlmsFullText(releaseId: string, leaderboards: readonly LeaderboardResult[] = []): string {
+export function generateLlmsFullText(releaseId: string, leaderboards: readonly LeaderboardResult[] = [], orders?: Orders): string {
   let out = `# Rewire.bio Biological AI Benchmark Database: Full Knowledge Base
 
-> One ranking table per use case, built from the published results in this release. Each use case is ranked on one protocol (one benchmark and metric); values are never compared across protocols. Every value links to its result record.
+> Two rankings per use case, built from the published results in this release. The ranking across studies comes first: models ordered from the side-by-side comparisons inside every study that compared them, each with the range of places those comparisons support. The ranking on one test follows: one protocol (one benchmark and metric) from one study; its values are never compared across protocols. Every value links to its result record.
 
 Release: ${releaseId}
 Site: ${SITE}/
@@ -123,10 +142,21 @@ Specification: https://llmstxt.org
   for (const leaderboard of leaderboards) {
     out += `\n## Use Case: ${leaderboard.use_case_title}\n`;
     out += `Page: ${SITE}${leaderboard.use_case_href}\n`;
+    const headline = headlineForUseCase({ leaderboard, board: orders?.get(leaderboard.use_case_slug) });
+    if (headline.board) {
+      const board = headline.board;
+      out += `\n### ${ORDER_HEADING}\n${headlineSentence(headline)}\nAs JSON: ${orderApi(leaderboard.use_case_slug)}\n`;
+      out += `\n| Position | Model | Studies | Comparisons | Basis |\n| :--- | :--- | :---: | :---: | :--- |\n`;
+      for (const row of board.rows)
+        out += `| ${placesText(row.positions)} | ${cell(row.name)} | ${Object.keys(row.studies).length} | ${row.comparisons} | ${row.basis} |\n`;
+    } else if (headline.noOrder) {
+      out += `\n### ${ORDER_HEADING}\n${headline.noOrder}\n`;
+    }
     if (!leaderboard.protocol || !leaderboard.rows.length) {
-      out += `\nNo ranking. ${leaderboard.empty_reason ?? ""}\n\n---\n`;
+      out += `\n### ${SINGLE_TEST_HEADING}\nNo ranking. ${leaderboard.empty_reason ?? ""}\n\n---\n`;
       continue;
     }
+    out += `\n### ${SINGLE_TEST_HEADING}\n`;
     const protocol = leaderboard.protocol;
     out += `Protocol: ${protocolLabel(protocol)}${protocol.relevance === "proxy" ? " (judged a proxy for this use case)" : ""}\n`;
     out += `Metric: ${protocol.metric_label} (${protocol.direction === "higher" ? "higher is better" : "lower is better"})\n`;
@@ -146,14 +176,15 @@ Specification: https://llmstxt.org
 
   out += `\n## Definitions
 
-1. **Rank**: competition rank (1, 2, 2, 4) by the protocol's metric in its stated direction, among tools with a value on that protocol.
-2. **Margin over baseline**: shown only when the same protocol scores exactly one of the use case's baseline methods. $\\Delta = d \\times \\frac{v - B}{|B|} \\times 100\\%$, with $d = 1$ when higher is better and $-1$ when lower is better.
-3. **Review**: Reproduced only when a run receipt in the release is cited by the result or its evaluation; Source-checked when the value was checked against the source it cites: a publication, or for a Rewire run the run's own execution report. Source-checked does not mean reproduced.
-4. **Run receipt**: the source record of the executed full-protocol run behind a Reproduced value; "none" for every other row.
-5. **Origin**: who produced the result, as the evaluation record states it.
+1. **Position** (ranking across studies): the range of places the comparisons inside the studies support, such as 1 to 3; one number when the place is settled. Rows sharing a range are not separated by the studies. **Basis** is "mostly one study" when one study gives 80 percent or more of a model's comparisons.
+2. **Rank** (ranking on one test): competition rank (1, 2, 2, 4) by the protocol's metric in its stated direction, among tools with a value on that protocol.
+3. **Margin over baseline**: shown only when the same protocol scores exactly one of the use case's baseline methods. $\\Delta = d \\times \\frac{v - B}{|B|} \\times 100\\%$, with $d = 1$ when higher is better and $-1$ when lower is better.
+4. **Review**: Reproduced only when a run receipt in the release is cited by the result or its evaluation; Source-checked when the value was checked against the source it cites: a publication, or for a Rewire run the run's own execution report. Source-checked does not mean reproduced.
+5. **Run receipt**: the source record of the executed full-protocol run behind a Reproduced value; "none" for every other row.
+6. **Origin**: who produced the result, as the evaluation record states it.
 ${Object.entries(ORIGIN_DESCRIPTIONS).map(([origin, description]) => `   - \`${origin}\`: ${description}`).join("\n")}
    - \`not recorded\`: ${ORIGIN_NOT_RECORDED_DESCRIPTION}
-6. **Coverage**: comparisons in the use case that score the tool, out of all the use case's comparisons.
+7. **Coverage**: comparisons in the use case that score the tool, out of all the use case's comparisons.
 `;
 
   return out;
@@ -162,8 +193,8 @@ ${Object.entries(ORIGIN_DESCRIPTIONS).map(([origin, description]) => `   - \`${o
 /**
  * 3. Generates autonomous scientific agent specifications (/agents.md).
  */
-export function generateAgentsMd(releaseId: string, allLeaderboards: readonly LeaderboardResult[] = []): string {
-  const leaderboards = ranked(allLeaderboards);
+export function generateAgentsMd(releaseId: string, allLeaderboards: readonly LeaderboardResult[] = [], orders?: Orders): string {
+  const leaderboards = headlines(allLeaderboards, orders);
   return `# Rewire.bio Autonomous Scientific Agent Protocol Specification
 
 > Machine-readable query schemas, operational constraint filters, and tRPC/MCP protocols for autonomous bioinformatic agents.
@@ -172,19 +203,23 @@ Release: ${releaseId}
 Site: ${SITE}/
 
 ## 1. Agent Operational Mission
-Rewire.bio is an independent database of published benchmark results for biological AI models. Agents use it to find which results exist for a use case, where they come from, how a use case's tools rank on one protocol, and where studies disagree.
+Rewire.bio is an independent database of published benchmark results for biological AI models. Agents use it to find which results exist for a use case, where they come from, how a use case's models rank across the studies that compared them and on one test, and where studies disagree.
 
 ## 2. Use-case leaderboards
-Each use case is ranked on one protocol. Use cases are identified by slug:
-${leaderboards.length ? leaderboards.map((b) => `- \`${b.use_case_slug}\`: ${protocolLabel(b.protocol!)} (Metric: ${b.protocol!.metric_label}, ${b.protocol!.direction} is better), ${b.rows.length} tools ranked`).join("\n") : "- No use case has a ranking in this release."}
+Each use case leads with its ranking across studies, from the side-by-side comparisons inside every study that compared the models. A second ranking ranks it on one protocol from one study. Use cases are identified by slug:
+${leaderboards.length ? leaderboards.map(({ leaderboard: b, board }) => `- \`${b.use_case_slug}\`: ${[
+    board ? `${ORDER_HEADING}: ${orderTop(board)}` : `${ORDER_HEADING}: none`,
+    b.rows.length ? `${SINGLE_TEST_HEADING}: ${protocolLabel(b.protocol!)} (Metric: ${b.protocol!.metric_label}, ${b.protocol!.direction} is better), ${b.rows.length} tools ranked` : "",
+  ].filter(Boolean).join("; ")}`).join("\n") : "- No use case has a ranking in this release."}
 
 ## 3. Decision Framework for AI Agents
 When choosing a model for a use case:
-1. Read the ranking for the use case and the protocol it is ranked on. A rank holds only for that protocol.
-2. Prefer rows where \`independent === true\`: the result comes from a study whose authors did not develop the tool. A Rewire run has \`origin === "rewire_run"\` and \`independent === false\`, because Rewire wrote some of the baselines it runs.
-3. Check \`open_findings\`: a non-empty list means another study disagrees with the ranked result. Follow the link before relying on it.
-4. Check \`coverage\`: a tool scored on one of many comparisons has less evidence behind its rank.
-5. Hardware fields are filled only when the model record carries them; null means not recorded, not zero.
+1. Read the ranking across studies first (\`GET /api/v1/use-cases/{slug}/order/\`). A position such as 1 to 3 means the studies support any of those places: when the ranges at the top overlap, no single model is first. A row whose basis is "mostly one study" rests on one study for most of its comparisons.
+2. Then read the single-test ranking and the protocol it is ranked on. A rank there holds only for that protocol.
+3. Prefer rows where \`independent === true\`: the result comes from a study whose authors did not develop the tool. A Rewire run has \`origin === "rewire_run"\` and \`independent === false\`, because Rewire wrote some of the baselines it runs.
+4. Check \`open_findings\`: a non-empty list means another study disagrees with the ranked result. Follow the link before relying on it.
+5. Check \`coverage\`: a tool scored on one of many comparisons has less evidence behind its rank.
+6. Hardware fields are filled only when the model record carries them; null means not recorded, not zero.
 
 ## 4. Machine-Readable Schema Contracts (JSON Schema)
 

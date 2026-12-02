@@ -140,7 +140,8 @@ describe("order across studies", () => {
     expect(words).toContain("Strength is the chance of beating an average model on this page, with its range when any one study is left out.");
     expect(words).toContain("Position Model Strength Studies Basis");
     expect(words).toContain("Each row pools a model's versions and sizes.");
-    expect(words).toContain(`${boardOf("splicing-follow-up").summary} Based on 40 models in 74 comparison groups from 9 studies.`);
+    expect(words).toContain("Ranks 6 models compared in two or more of the 9 studies. Everything else the studies compared is listed under Not ranked, with the reason.");
+    expect(words).not.toContain("comparison group");
   });
   it("shows every row of a long board, wide position ranges included", () => {
     const html = render(boardOf("rare-disease-candidate-ranking"));
@@ -242,7 +243,7 @@ describe("use-case page", () => {
     return renderToStaticMarkup(<Page params={{ slug }} />);
   };
 
-  it("adds the section straight after Ranking, in the section navigation and in heading order", () => {
+  it("leads with the ranking across studies, then the single-test ranking, in the section navigation and in heading order", () => {
     dataRoot(JSON.stringify(fixture));
     const html = page("splicing-follow-up", [scored()]);
     expect(html).toContain('data-testid="use-case-board"');
@@ -250,16 +251,43 @@ describe("use-case page", () => {
     const links = [...nav.slice(0, nav.indexOf("</nav>")).matchAll(/<a href="#([^"]+)"[^>]*>([^<]+)<\/a>/g)].map(([, id, label]) => [id, label]);
     const headings = [...html.matchAll(/<section id="([^"]+)"[^>]*><h2>([^<]+)<\/h2>/g)].map(([, id, label]) => [id, label]);
     expect(links).toEqual(headings);
-    expect(links.slice(0, 3)).toEqual([["ranking", "Ranking"], ["order", "Order across studies"], ["tools", "Tools compared"]]);
+    expect(links.slice(0, 3)).toEqual([["order", "Ranking across studies"], ["ranking", "Ranking on one test, from one study"], ["tools", "Tools compared"]]);
   });
-  it("shows nothing for an empty board, an absent file or an invalid file", () => {
-    vi.spyOn(console, "warn").mockImplementation(() => {});
+  it("builds the takeaway and the ItemList from the ranking across studies, and shows it first", () => {
     dataRoot(JSON.stringify(fixture));
-    expect(page("utr-translation-baselines")).not.toContain("Order across studies");
-    dataRoot();
-    expect(page("splicing-follow-up")).not.toContain("Order across studies");
-    dataRoot(JSON.stringify({ ...file(), schema_version: 2 }));
-    expect(page("splicing-follow-up")).not.toContain("Order across studies");
+    const html = page("splicing-follow-up", [scored()]);
+    const takeaway = text(html.slice(html.indexOf('data-geo-takeaway="true"'), html.indexOf('<section id="order"')));
+    expect(takeaway).toContain(
+      'no single model comes first in the ranking across 9 studies. Pangolin (positions 1 to 3), AlphaGenome (positions 1 to 6) and SpliceAI (positions 1 to 3) could each be first; the studies do not separate them.',
+    );
+    expect(html.indexOf('<section id="order"')).toBeLessThan(html.indexOf('<section id="ranking"'));
+    const lists = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
+    const list = lists.find((j) => j["@type"] === "ItemList");
+    expect(list.name).toBe("Fixture use case - Ranking across studies");
+    expect(list.numberOfItems).toBe(6);
+    expect(list.itemListElement.map((i: { position: number; name: string }) => [i.position, i.name]).slice(0, 3)).toEqual([[1, "Pangolin"], [2, "AlphaGenome"], [3, "SpliceAI"]]);
+    expect(list.itemListElement[1].item.description).toBe("Position across studies: 1 to 6 of 6");
+  });
+  it("leads with the single-test ranking, said to be one study's result, when the board ranks nobody", () => {
+    dataRoot(JSON.stringify(fixture));
+    const html = page("utr-translation-baselines", [scored()]);
+    expect(text(html)).toContain("This is one study's result on one test.");
+    const list = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1])).find((j) => j["@type"] === "ItemList");
+    expect(list.name).toBe("Fixture use case - Biological Model Rankings");
+    expect(html).toContain('<section id="ranking"');
+  });
+  it("shows no ranking across studies for an empty board, an absent file or an invalid file, and says why only when the board does", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const noOrder = (html: string) => html.match(/data-testid="use-case-no-order">([^<]*)</)?.[1];
+    dataRoot(JSON.stringify(fixture));
+    const empty = page("utr-translation-baselines");
+    expect(empty).not.toContain('data-testid="use-case-board"');
+    expect(empty).not.toContain('<section id="order"');
+    expect(noOrder(empty)).toBe("There is no ranking across studies for this use case: only one study in this release compares models for it.");
+    for (const html of [(dataRoot(), page("splicing-follow-up")), (dataRoot(JSON.stringify({ ...file(), schema_version: 2 })), page("splicing-follow-up"))]) {
+      expect(html).not.toContain('data-testid="use-case-board"');
+      expect(noOrder(html)).toBeUndefined();
+    }
   });
 });
 

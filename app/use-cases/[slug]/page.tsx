@@ -19,7 +19,8 @@ import { baselineComparisons, buildComparisons, heldJudgements, methodTypeLabel,
 import { leaderboardForDetail } from "@/lib/release-leaderboard";
 import { UnifiedLeaderboard } from "@/components/catalogue/UnifiedLeaderboard";
 import { UseCaseBoard } from "@/components/catalogue/UseCaseBoard";
-import { useCaseBoard } from "@/lib/use-case-boards";
+import { releaseBoards } from "@/lib/use-case-boards";
+import { ORDER_HEADING, SINGLE_TEST_HEADING, placeOfText, headlineForUseCase } from "@/lib/use-case-headline";
 import { recordHref } from "@/lib/omics";
 import {
   COLLAPSE_THRESHOLD,
@@ -38,7 +39,6 @@ import {
 } from "@/lib/catalogue-seo";
 import { GeoTakeaway } from "@/components/catalogue/GeoTakeaway";
 import HowToCite from "@/components/catalogue/HowToCite";
-import { generateUseCaseTakeaway } from "@/lib/geo-takeaway";
 import styles from "@/components/catalogue/UseCases.module.css";
 
 type Params = { slug: string };
@@ -76,8 +76,10 @@ export default function UseCasePage({ params }: { params: Params }) {
   const held = heldJudgements(detail.mappings);
   const { query } = buildCatalogue();
   const lookup = (id: string) => query.record?.(id) ?? null;
-  // Verdicts within studies, combined across every test of the use case (null before boards were released).
-  const board = useCaseBoard(detail.release_id, entry.slug);
+  // Verdicts within studies, combined across every test of the use case. It leads when it ranks two or
+  // more models; otherwise the single-test ranking does (lib/use-case-headline.ts).
+  const headline = headlineForUseCase({ leaderboard, board: releaseBoards(detail.release_id)?.get(entry.slug) });
+  const board = headline.board;
   // The established pre-machine-learning method newer methods must beat (a reviewed claim; older releases have none).
   const baseline = entry.baseline;
   const baselineIds = baseline?.method_ids ?? [];
@@ -103,8 +105,8 @@ export default function UseCasePage({ params }: { params: Params }) {
   const evidenceSummary = (entry as typeof entry & { summary?: { text: string; status: "reviewed" | "draft" } }).summary;
   const sections = [
     ...(evidenceSummary ? [{ id: "summary", label: "What the evidence shows" }] : []),
-    ...(leaderboard.rows.length ? [{ id: "ranking", label: "Ranking" }] : []),
-    ...(board ? [{ id: "order", label: "Order across studies" }] : []),
+    ...(board ? [{ id: "order", label: ORDER_HEADING }] : []),
+    ...(leaderboard.rows.length ? [{ id: "ranking", label: SINGLE_TEST_HEADING }] : []),
     ...(baseline ? [{ id: "baseline", label: "Baseline" }] : []),
     ...(tools.length ? [{ id: "tools", label: "Tools compared" }] : []),
     { id: "evidence", label: "Comparisons" },
@@ -127,16 +129,29 @@ export default function UseCasePage({ params }: { params: Params }) {
   </dl>;
   const heading = (id: string) => sections.find((section) => section.id === id)!.label;
 
-  const jsonLdRows =
-    leaderboard.rows.length > COLLAPSE_THRESHOLD
-      ? leaderboard.rows.slice(0, COLLAPSE_TOP_COUNT)
-      : leaderboard.rows;
+  // The list follows the ranking that leads. Across studies, a position is the row number and the
+  // range the studies support goes in each item's description, so no item claims a rank the data does not.
+  const listRows = board
+    ? board.rows.map((row, i) => {
+      const found = lookup(row.model_id);
+      return {
+        model_id: row.model_id,
+        model_name: row.name,
+        model_href: found ? recordHref(found) : undefined,
+        rank: i + 1,
+        primary_metric_name: "Position across studies",
+        display_value: placeOfText(row, board.rows.length),
+      };
+    })
+    : leaderboard.rows;
   const itemListJsonLd = generateLeaderboardItemListJsonLd({
-    name: `${entry.title} - Biological Model Rankings`,
-    description: entry.question,
+    name: board ? `${entry.title} - ${ORDER_HEADING}` : `${entry.title} - Biological Model Rankings`,
+    description: board
+      ? `${entry.question} Models ranked across ${board.counts.studies} published studies that compared them. A position such as 1 to 3 means the studies support any of those places.`
+      : entry.question,
     url: `https://benchmarks.rewirebio.io${path}`,
-    rows: jsonLdRows,
-    totalItems: leaderboard.rows.length,
+    rows: listRows.length > COLLAPSE_THRESHOLD ? listRows.slice(0, COLLAPSE_TOP_COUNT) : listRows,
+    totalItems: listRows.length,
   });
 
   const datasetCitations = detail.sources
@@ -156,7 +171,7 @@ export default function UseCasePage({ params }: { params: Params }) {
   });
 
   return <>
-    {leaderboard.rows.length > 0 && <script
+    {listRows.length > 0 && <script
       type="application/ld+json"
       dangerouslySetInnerHTML={{ __html: safeJsonLd(itemListJsonLd) }}
     />}
@@ -179,11 +194,16 @@ export default function UseCasePage({ params }: { params: Params }) {
           <div className={styles.summaryBox}>{summaryParagraphs(evidenceSummary.text).map((paragraph, i) => <p key={i} className={i === 0 ? styles.summaryLead : undefined}>{paragraph}</p>)}</div>
         </section>}
         {cards}
-        {/* Generative Engine Optimization (GEO) Takeaway, from the ranking below */}
+        {/* Generative Engine Optimization (GEO) Takeaway, from the ranking that leads below */}
         <GeoTakeaway
-          data={generateUseCaseTakeaway({ leaderboard })}
+          data={headline.takeaway}
           testId="use-case-geo-takeaway"
         />
+        {headline.noOrder && <p data-testid="use-case-no-order">{headline.noOrder}</p>}
+        {board && <section id="order" className={styles.section}>
+          <h2>{heading("order")}</h2>
+          <UseCaseBoard board={board} record={lookup} returnTo={path} comparisons={comparisons} />
+        </section>}
         {leaderboard.rows.length > 0 && <section id="ranking" className={styles.section}>
           <h2>{heading("ranking")}</h2>
           <UnifiedLeaderboard
@@ -192,10 +212,6 @@ export default function UseCasePage({ params }: { params: Params }) {
             emitJsonLd={false}
             testId="use-case-leaderboard"
           />
-        </section>}
-        {board && <section id="order" className={styles.section}>
-          <h2>{heading("order")}</h2>
-          <UseCaseBoard board={board} record={lookup} returnTo={path} comparisons={comparisons} />
         </section>}
         {baseline && <section id="baseline" className={styles.section}>
           <h2>{heading("baseline")}</h2>

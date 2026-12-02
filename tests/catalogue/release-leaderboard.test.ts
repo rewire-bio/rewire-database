@@ -8,7 +8,9 @@ import {
 import { boardStats, type LeaderboardResult } from "../../lib/use-case-leaderboard";
 import { RUNTIME_BOARD, VARIANT_BOARD, fixtureRow } from "./fixtures/leaderboards";
 import { generateAgentsMd, generateLlmsFullText, generateLlmsTxt } from "../../lib/llm-discoverability";
-import { generateHomepageTakeaway, generateUseCaseTakeaway } from "../../lib/geo-takeaway";
+import { generateUseCaseTakeaway } from "../../lib/geo-takeaway";
+import { homepageTakeaway, headlineForUseCase } from "../../lib/use-case-headline";
+import { releaseBoards } from "../../lib/use-case-boards";
 import { shortFact, telemetryFromRecord } from "../../lib/operational-telemetry";
 import { originDescription, originEvaluationLabel, originLabel } from "../../lib/result-origin";
 
@@ -201,7 +203,7 @@ describe("use-case leaderboards from the release", () => {
       generateLlmsTxt("r", boards),
       generateLlmsFullText("r", boards),
       generateAgentsMd("r", boards),
-      generateHomepageTakeaway(homeLeaderboards()).primaryStatement,
+      homepageTakeaway(homeLeaderboards().map((leaderboard) => headlineForUseCase({ leaderboard, board: releaseBoards(buildCatalogue().catalogue.release_id)?.get(leaderboard.use_case_slug) }))).primaryStatement,
       ...boards.map((b) => generateUseCaseTakeaway({ leaderboard: b }).primaryStatement),
     ].join("\n");
     // Phrases from the hand-written figures that no release value can produce.

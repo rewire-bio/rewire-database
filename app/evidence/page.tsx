@@ -140,7 +140,13 @@ export default function EvidenceGuide() {
               the order other studies agree on. These automatic leads are listed
               under <Link href="/contested/">contested results</Link>, with what
               we are doing to resolve each one. A lead marks results; it never
-              hides them.
+              hides them. To see how submitted papers enter the catalogue, link
+              to shared tasks and checkpoints, and run automated quality checks,
+              read the{" "}
+              <Link href="/evidence/intake/">
+                literature intake and quality checks architecture
+              </Link>
+              .
             </p>
           </section>
           <section className={styles.section}>

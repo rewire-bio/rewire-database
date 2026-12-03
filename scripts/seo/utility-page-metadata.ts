@@ -14,6 +14,17 @@ const pages: Omit<PageMetadataContract, "canonical">[] = [
     ],
   },
   {
+    path: "/evidence/intake/",
+    indexable: true,
+    inSitemap: true,
+    social: true,
+    breadcrumbs: [
+      { name: "Database", path: "/" },
+      { name: "Evidence and sources", path: "/evidence/" },
+      { name: "Literature intake and quality checks", path: "/evidence/intake/" },
+    ],
+  },
+  {
     path: "/agents/",
     indexable: true,
     inSitemap: true,

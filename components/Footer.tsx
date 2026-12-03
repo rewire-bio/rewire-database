@@ -15,6 +15,7 @@ export default function Footer() {
             <h3>Research</h3>
             <a href="/">Benchmark database</a>
             <a href="/evidence/">Evidence and sources</a>
+            <a href="/evidence/intake/">Intake and quality checks</a>
             <a href="/?kind=result&amp;origin=literature#browse">Published results</a>
             <a href="/#downloads">Download the database</a>
             <a href="/licence/">Data licence</a>

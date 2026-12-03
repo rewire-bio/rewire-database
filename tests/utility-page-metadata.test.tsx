@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import EvidencePage from "../app/evidence/page";
+import IntakePipelinePage from "../app/evidence/intake/page";
 import AgentsPage from "../app/agents/page";
 import ApiDocsPage from "../app/agents/api/page";
 import LicencePage from "../app/licence/page";
@@ -57,6 +58,14 @@ const cases = [
     hierarchy: [
       ["Database", "/"],
       ["Evidence and sources", "/evidence/"],
+    ],
+  },
+  {
+    path: "/evidence/intake/", Page: IntakePipelinePage, indexable: true,
+    hierarchy: [
+      ["Database", "/"],
+      ["Evidence and sources", "/evidence/"],
+      ["Literature intake and quality checks", "/evidence/intake/"],
     ],
   },
   {

@@ -64,7 +64,7 @@ export default function ContestedPage({ searchParams = {} }: { searchParams?: Se
       <p className="intro">Where one study disagrees with what other studies report for the same models, and what we are doing to resolve each case.</p>
     </div></header>
     <section className="block first"><div className="wrap content">
-      <nav aria-label="Contested results navigation"><Link href="/evidence/">Evidence and sources</Link> · <Link href="/investigations/">Discrepancy investigations</Link></nav>
+      <nav aria-label="Contested results navigation"><Link href="/evidence/">Evidence and sources</Link> · <Link href="/evidence/intake/">Intake and quality checks</Link> · <Link href="/investigations/">Discrepancy investigations</Link></nav>
       <div className={styles.notice}>
         <p>These are automatic leads, not findings of error. Each release, a check compares how every study ranks the models it shares with other studies. It flags a study that reverses the order the others agree on, or whose gap to a shared reference model lies well outside theirs. Different tasks, populations or metrics often explain a flag.</p>
         <p>A flag never hides a result. Flagged results stay in every table, page and download, marked Contested. A result is withheld only when a reviewer marks it disputed.</p>

@@ -31,6 +31,7 @@ export function sitemapEntries(): SitemapEntry[] {
     "/",
     "/runs/mfass-v2/",
     "/evidence/",
+    "/evidence/intake/",
     "/agents/",
     "/agents/api/",
     "/coverage/",

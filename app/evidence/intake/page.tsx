@@ -150,6 +150,81 @@ function badgeClass(status: QualityCheckRow["status"]) {
   return styles.statusSoon;
 }
 
+// Figures from the intake benchmark run on main after the sheet promotion change (all 40 papers).
+const BENCHMARK_SNAPSHOT = {
+  date: "4 December 2026",
+  papers: "40",
+  curated: "9,101",
+  found: "2,374",
+  promoted: "928",
+  metricAgreement: "99.4%",
+  unitAgreement: "97.4%",
+} as const;
+
+interface BenchmarkFamilyRow {
+  family: string;
+  question: string;
+  ifLow: string;
+  coverage: string;
+}
+
+const BENCHMARK_FAMILIES: readonly BenchmarkFamilyRow[] = [
+  {
+    family: "Gathering",
+    question: "Did we collect every file the publication offers, including supplements?",
+    ifLow: "Results are missing and nobody knows.",
+    coverage: "Partly measured",
+  },
+  {
+    family: "Reading",
+    question: "Did we read the tables and place each number on the right row and column?",
+    ifLow: "Numbers are missing or sit on the wrong row.",
+    coverage: "Measured",
+  },
+  {
+    family: "Interpretation",
+    question: "Is each number given the right metric, unit and direction?",
+    ifLow: "A right number carries the wrong meaning, such as a percentage read as a fraction.",
+    coverage: "Measured for metric, unit and direction; not yet for dataset and split",
+  },
+  {
+    family: "Canonical linking",
+    question: "Is the result attached to the right model, dataset and benchmark records?",
+    ifLow: "Results cannot be compared, and one model appears under several names.",
+    coverage: "Model links measured on existing records; dataset and benchmark links not yet",
+  },
+  {
+    family: "Comparability",
+    question: "Do leaderboards rebuilt from pipeline output match the curated ones?",
+    ifLow: "Boards are empty or ordered wrongly even when the numbers are right.",
+    coverage: "Not yet measured",
+  },
+  {
+    family: "Quality checks",
+    question: "Do automatic checks flag known problems and stay quiet on clean papers?",
+    ifLow: "Errors reach the site, or reviewers are buried in false flags.",
+    coverage: "Measured; no false alarms on clean papers, and none of 11 known problems caught yet",
+  },
+  {
+    family: "Contamination",
+    question: "Was a model trained on the data it is tested on?",
+    ifLow: "A model tops a board on data it has already seen.",
+    coverage: "Not yet measured",
+  },
+  {
+    family: "Provenance",
+    question: "Can every number be traced to a file, table, row and column?",
+    ifLow: "A developer cannot check a number and a dispute cannot be settled.",
+    coverage: "Partly measured",
+  },
+  {
+    family: "Repeatability and cost",
+    question: "Does the same paper give the same result, and what does a paper cost to process?",
+    ifLow: "A rebuild of the catalogue is not repeatable or not affordable.",
+    coverage: "Repeatability measured (40 of 40 papers); cost partly",
+  },
+];
+
 export default function IntakePipelinePage() {
   return (
     <>
@@ -348,6 +423,70 @@ export default function IntakePipelinePage() {
                 </tbody>
               </table>
             </div>
+          </section>
+
+          <section className={dbStyles.section}>
+            <h2>How the pipeline is measured</h2>
+            <p>
+              The intake pipeline is scored against the catalogue&apos;s own
+              hand-curated records. A fixed set of papers is run through the
+              pipeline with no human help, and the output is compared with what
+              curators recorded from the same papers. Half of the papers are
+              held back and never used to tune the pipeline. The benchmark runs
+              on every change to the pipeline.
+            </p>
+            <p>
+              On {BENCHMARK_SNAPSHOT.date} the pipeline, working unaided,
+              reproduced {BENCHMARK_SNAPSHOT.promoted} of{" "}
+              {BENCHMARK_SNAPSHOT.curated} hand-curated results from{" "}
+              {BENCHMARK_SNAPSHOT.papers} benchmark papers. It found{" "}
+              {BENCHMARK_SNAPSHOT.found} at the right table cell. The results it
+              produced agreed with the curated record on the metric for{" "}
+              {BENCHMARK_SNAPSHOT.metricAgreement} and on the unit for{" "}
+              {BENCHMARK_SNAPSHOT.unitAgreement}. These numbers are low because
+              most published tables are still out of the pipeline&apos;s reach,
+              and they are published so that progress can be checked. Results
+              produced by the pipeline stay off public pages until verified.
+            </p>
+            <div
+              className={dbStyles.tableScroll}
+              tabIndex={0}
+              role="region"
+              aria-label="Measures the intake pipeline is held to"
+            >
+              <table className={dbStyles.resultTable}>
+                <caption>
+                  The nine families of measures and whether the benchmark
+                  covers each today
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Family</th>
+                    <th scope="col">The question it answers</th>
+                    <th scope="col">Why it matters</th>
+                    <th scope="col">Benchmark coverage</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {BENCHMARK_FAMILIES.map((row) => (
+                    <tr key={row.family}>
+                      <th scope="row">{row.family}</th>
+                      <td>{row.question}</td>
+                      <td>{row.ifLow}</td>
+                      <td>{row.coverage}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p>
+              The full list of measures, their definitions and current values
+              is in the{" "}
+              <a href="https://github.com/rewire-bio/rewire-benchmark-data/blob/main/docs/intake-benchmark-measures.md">
+                benchmark documentation
+              </a>
+              .
+            </p>
           </section>
 
           <section className={dbStyles.section}>

@@ -432,8 +432,9 @@ export default function IntakePipelinePage() {
               hand-curated records. A fixed set of papers is run through the
               pipeline with no human help, and the output is compared with what
               curators recorded from the same papers. Half of the papers are
-              held back: the pipeline is not tuned on them, and only their
-              totals are reported. The benchmark runs on changes to the
+              held back: the pipeline is not tuned on them, and their
+              per-paper results are kept out of the record the work is steered
+              by. The benchmark runs on changes to the
               pipeline and every night.
             </p>
             <p>

@@ -203,7 +203,7 @@ const BENCHMARK_FAMILIES: readonly BenchmarkFamilyRow[] = [
     family: "Quality checks",
     question: "Do automatic checks flag known problems and stay quiet on clean papers?",
     ifLow: "Errors reach the site, or reviewers are buried in false flags.",
-    coverage: "Measured; no false alarms on clean papers, and none of 11 known problems caught yet",
+    coverage: "Measured; none of 11 known problems caught yet, and the test for false alarms is still weak",
   },
   {
     family: "Contamination",
@@ -432,18 +432,21 @@ export default function IntakePipelinePage() {
               hand-curated records. A fixed set of papers is run through the
               pipeline with no human help, and the output is compared with what
               curators recorded from the same papers. Half of the papers are
-              held back and never used to tune the pipeline. The benchmark runs
-              on every change to the pipeline.
+              held back: the pipeline is not tuned on them, and only their
+              totals are reported. The benchmark runs on changes to the
+              pipeline and every night.
             </p>
             <p>
-              On {BENCHMARK_SNAPSHOT.date} the pipeline, working unaided,
-              reproduced {BENCHMARK_SNAPSHOT.promoted} of{" "}
-              {BENCHMARK_SNAPSHOT.curated} hand-curated results from{" "}
-              {BENCHMARK_SNAPSHOT.papers} benchmark papers. It found{" "}
-              {BENCHMARK_SNAPSHOT.found} at the right table cell. The results it
-              produced agreed with the curated record on the metric for{" "}
+              On {BENCHMARK_SNAPSHOT.date}, across {BENCHMARK_SNAPSHOT.papers}{" "}
+              benchmark papers holding {BENCHMARK_SNAPSHOT.curated} hand-curated
+              results, the pipeline working unaided located{" "}
+              {BENCHMARK_SNAPSHOT.found} of them in a table it had read, and
+              turned {BENCHMARK_SNAPSHOT.promoted} into results of its own.
+              Those results agreed with the curated record on the metric for{" "}
               {BENCHMARK_SNAPSHOT.metricAgreement} and on the unit for{" "}
-              {BENCHMARK_SNAPSHOT.unitAgreement}. These numbers are low because
+              {BENCHMARK_SNAPSHOT.unitAgreement}. Agreement on the model, dataset
+              and benchmark each result belongs to is not yet scored, so this
+              is not a count of leaderboard-ready results. These numbers are low because
               most published tables are still out of the pipeline&apos;s reach,
               and they are published so that progress can be checked. Results
               produced by the pipeline stay off public pages until verified.

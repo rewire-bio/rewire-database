@@ -22,6 +22,9 @@ describe("/evidence/intake/ product page", () => {
     ]) {
       expect(html).toContain(cite);
     }
+    expect(html).toContain("How the pipeline is measured");
+    expect(html).toContain("Canonical linking");
+    expect(html).toContain("Contamination");
     expect(html).not.toMatch(/[—–→]/);
     expect(html).not.toContain("-&gt;");
     for (const internalToken of [

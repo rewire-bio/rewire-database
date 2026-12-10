@@ -1,7 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ModelReachMatrix, ModelReachRadar, ModelReachRadars } from "../components/catalogue/ModelReach";
-import { DOMAINS, homeReach, modelReach, positionOf, radarSet, reachFromBoardsFile, standing, type ReachBoard } from "../lib/model-reach";
+import { ReachScrollFrame } from "../components/catalogue/ReachScrollFrame";
+import { DOMAINS, boardLeaders, homeReach, modelReach, positionOf, radarSet, reachFromBoardsFile, standing, type ReachBoard } from "../lib/model-reach";
 import type { BoardsFile } from "../shared/omics/boards";
 import fixture from "./fixtures/model-reach.json";
 
@@ -104,6 +106,222 @@ describe("matrix", () => {
     expect(words).toContain("8 to 17 of 44");
     expect(words).toContain("1 study");
     expect(words).toContain("Not compared");
+  });
+  it("renders a pinned Top ranked row when leaders are provided", () => {
+    const file = {
+      boards: [
+        {
+          use_case: "brca1-brca2-germline-interpretation",
+          rows: [
+            { name: "AlphaMissense", positions: [1, 2] },
+            { name: "MetaRNN", positions: [1, 3] },
+          ],
+        },
+        {
+          use_case: "protein-variant-effect-prediction",
+          rows: [
+            { name: "ESCOTT", positions: [1, 1] },
+            { name: "GEMME", positions: [2, 3] },
+          ],
+        },
+      ],
+    } as unknown as BoardsFile;
+    const leaders = boardLeaders(file);
+    expect(leaders["protein-variant-effect-prediction"]).toEqual({
+      names: ["ESCOTT"],
+      positions: [1, 1],
+      of: 2,
+      settled: true,
+    });
+    expect(leaders["brca1-brca2-germline-interpretation"]).toEqual({
+      names: ["AlphaMissense", "MetaRNN"],
+      positions: [1, 2],
+      of: 2,
+      settled: false,
+    });
+    expect(boardLeaders(null)).toEqual({});
+    const smallFile = {
+      boards: [
+        { use_case: "too-few", rows: [{ name: "Solo", positions: [1, 1] }] },
+        { use_case: "no-first", rows: [{ name: "A", positions: [2, 3] }, { name: "B", positions: [2, 4] }] },
+      ],
+    } as unknown as BoardsFile;
+    expect(boardLeaders(smallFile)).toEqual({});
+    const withLeaders = renderToStaticMarkup(<ModelReachMatrix {...reach} leaders={leaders} />);
+    expect(withLeaders).toContain('data-testid="reach-leaders-row"');
+    expect(withLeaders).toContain("Top ranked");
+    expect(withLeaders).toContain("ESCOTT");
+    expect(withLeaders).toContain("#1");
+    expect(withLeaders).toContain("AlphaMissense");
+    expect(withLeaders).toContain("+1 tied");
+  });
+});
+
+describe("ReachScrollFrame", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  function makeScrollHarness(initialWidth = 756, scrollWidth = 1044) {
+    const scrollListeners = new Map<string, () => void>();
+    const windowListeners = new Map<string, () => void>();
+    const disconnected = vi.fn();
+    const observed: unknown[] = [];
+
+    class MockResizeObserver {
+      observe(target: unknown) { observed.push(target); }
+      disconnect() { disconnected(); }
+    }
+
+    const fakeChild = { nodeName: "TABLE" };
+    const fakeEl = {
+      scrollLeft: 0,
+      clientWidth: initialWidth,
+      scrollWidth,
+      firstElementChild: fakeChild,
+      addEventListener: (name: string, fn: () => void) => { scrollListeners.set(name, fn); },
+      removeEventListener: (name: string) => { scrollListeners.delete(name); },
+      scrollBy: vi.fn(({ left }: { left: number }) => {
+        fakeEl.scrollLeft = Math.max(0, Math.min(fakeEl.scrollWidth - fakeEl.clientWidth, fakeEl.scrollLeft + left));
+      }),
+    };
+
+    vi.stubGlobal("window", {
+      addEventListener: (name: string, fn: () => void) => { windowListeners.set(name, fn); },
+      removeEventListener: (name: string) => { windowListeners.delete(name); },
+      setTimeout: globalThis.setTimeout,
+    });
+    vi.stubGlobal("ResizeObserver", MockResizeObserver);
+
+    return { fakeEl, fakeChild, scrollListeners, windowListeners, disconnected, observed };
+  }
+
+  it("hides scroll buttons when content fits and renders/operates controls when overflowing", () => {
+    const { fakeEl, fakeChild, scrollListeners, windowListeners, disconnected, observed } = makeScrollHarness(1056, 1044);
+    let renderer: ReactTestRenderer;
+
+    act(() => {
+      renderer = create(
+        <ReachScrollFrame label="Matrix region"><table><tbody /></table></ReachScrollFrame>,
+        { createNodeMock: (el) => (el.type === "div" && el.props.role === "region" ? fakeEl : null) },
+      );
+    });
+
+    expect(renderer!.root.findAllByType("button")).toHaveLength(0);
+    expect(observed).toContain(fakeEl);
+    expect(observed).toContain(fakeChild);
+
+    // Non-overflowing mouse pointerDown returns early without activating drag.
+    act(() => {
+      renderer!.root.find((n) => n.type === "div" && n.props.role === "region").props.onPointerDown({ pointerType: "mouse", button: 0, clientX: 150 });
+    });
+
+    // Trigger overflow update via ResizeObserver callback path (resize listener).
+    fakeEl.clientWidth = 756;
+    act(() => {
+      windowListeners.get("resize")?.();
+    });
+
+    const region = renderer!.root.find((n) => n.type === "div" && n.props.role === "region");
+    expect(region.props["data-can-scroll-right"]).toBe("true");
+    expect(region.props["data-can-scroll-left"]).toBeUndefined();
+
+    const buttons = renderer!.root.findAllByType("button");
+    expect(buttons).toHaveLength(2);
+    expect(buttons[0].props.disabled).toBe(true);
+    expect(buttons[1].props.disabled).toBe(false);
+
+    act(() => {
+      buttons[1].props.onClick();
+      scrollListeners.get("scroll")?.();
+    });
+    expect(fakeEl.scrollBy).toHaveBeenCalledWith({ left: 416, behavior: "smooth" });
+    expect(fakeEl.scrollLeft).toBe(288);
+
+    const updatedButtons = renderer!.root.findAllByType("button");
+    expect(updatedButtons[0].props.disabled).toBe(false);
+    expect(updatedButtons[1].props.disabled).toBe(true);
+
+    act(() => {
+      updatedButtons[0].props.onClick();
+      scrollListeners.get("scroll")?.();
+    });
+    expect(fakeEl.scrollBy).toHaveBeenCalledWith({ left: -416, behavior: "smooth" });
+    expect(fakeEl.scrollLeft).toBe(0);
+
+    act(() => {
+      renderer!.unmount();
+    });
+    expect(disconnected).toHaveBeenCalledTimes(1);
+    expect(scrollListeners.size).toBe(0);
+    expect(windowListeners.size).toBe(0);
+  });
+
+  it("handles mouse drag-to-pan, ignores touch/small jitter, and suppresses accidental link click", () => {
+    vi.useFakeTimers();
+    const { fakeEl } = makeScrollHarness(756, 1044);
+    fakeEl.firstElementChild = null as unknown as { nodeName: string };
+    vi.stubGlobal("ResizeObserver", undefined);
+    let renderer: ReactTestRenderer;
+    let nullRefRenderer: ReactTestRenderer;
+
+    act(() => {
+      nullRefRenderer = create(<ReachScrollFrame label="Null ref"><table><tbody /></table></ReachScrollFrame>);
+      renderer = create(
+        <ReachScrollFrame label="Matrix region"><table><tbody /></table></ReachScrollFrame>,
+        { createNodeMock: (el) => (el.type === "div" && el.props.role === "region" ? fakeEl : null) },
+      );
+    });
+    act(() => {
+      nullRefRenderer!.unmount();
+    });
+
+    const region = renderer!.root.find((n) => n.type === "div" && n.props.role === "region");
+
+    // Non-mouse pointer and move while inactive are no-ops.
+    act(() => {
+      region.props.onPointerDown({ pointerType: "touch", button: 0, clientX: 200 });
+      region.props.onPointerMove({ clientX: 100 });
+      region.props.onPointerDown({ pointerType: "mouse", button: 1, clientX: 200 });
+    });
+    expect(fakeEl.scrollLeft).toBe(0);
+
+    // Small mouse movement (<= 6px) leaves scrollLeft and clicks intact.
+    act(() => {
+      region.props.onPointerDown({ pointerType: "mouse", button: 0, clientX: 300 });
+      region.props.onPointerMove({ clientX: 296 });
+      region.props.onPointerUp();
+    });
+    expect(fakeEl.scrollLeft).toBe(0);
+    const smallPrevent = vi.fn();
+    const smallStop = vi.fn();
+    act(() => {
+      region.props.onClickCapture({ preventDefault: smallPrevent, stopPropagation: smallStop });
+    });
+    expect(smallPrevent).not.toHaveBeenCalled();
+
+    // Real horizontal drag (> 6px) pans scrollLeft and suppresses the follow-up click.
+    act(() => {
+      region.props.onPointerDown({ pointerType: "mouse", button: 0, clientX: 400 });
+      region.props.onPointerMove({ clientX: 280 });
+      region.props.onPointerMove({ clientX: 250 });
+      region.props.onPointerCancel();
+    });
+    expect(fakeEl.scrollLeft).toBe(150);
+
+    const dragPrevent = vi.fn();
+    const dragStop = vi.fn();
+    act(() => {
+      region.props.onClickCapture({ preventDefault: dragPrevent, stopPropagation: dragStop });
+    });
+    expect(dragPrevent).toHaveBeenCalledTimes(1);
+    expect(dragStop).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      vi.runAllTimers();
+      renderer!.unmount();
+    });
   });
 });
 

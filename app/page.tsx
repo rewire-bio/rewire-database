@@ -6,11 +6,7 @@ import {
 import type { Metadata } from "next";
 import Image from "next/image";
 import { buildCatalogue } from "@/lib/catalogue-build";
-import { homeLeaderboards } from "@/lib/release-leaderboard";
-import { UnifiedLeaderboard } from "@/components/catalogue/UnifiedLeaderboard";
 import HowToCite from "@/components/catalogue/HowToCite";
-import { GeoTakeaway } from "@/components/catalogue/GeoTakeaway";
-import { SINGLE_TEST_HEADING, homepageTakeaway, headlineForUseCase } from "@/lib/use-case-headline";
 import Explorer from "./database/Explorer";
 import PageHeader from "@/components/PageHeader";
 import styles from "./database/database.module.css";
@@ -21,9 +17,8 @@ import AgentConnect from "@/components/AgentConnect";
 import { contestedList } from "@/lib/discrepancies";
 import { HOME_NOTICE } from "@/lib/home-notice";
 import contested from "@/components/catalogue/Contested.module.css";
-import { releaseBoards, releaseBoardsFile } from "@/lib/use-case-boards";
-import { singleTestStudyCount } from "@/lib/single-test-studies";
-import { homeReach, reachFromBoardsFile } from "@/lib/model-reach";
+import { releaseBoardsFile } from "@/lib/use-case-boards";
+import { boardLeaders, homeReach, reachFromBoardsFile } from "@/lib/model-reach";
 import { ModelReachMatrix } from "@/components/catalogue/ModelReach";
 
 const HERO = "Which model for which job, ordered across every published study that compared them. Every number links to its source.";
@@ -70,17 +65,10 @@ export default function BenchmarksPage() {
   const useCases = (catalogue.coverage.use_cases as { use_cases?: number } | undefined)?.use_cases ?? 0;
   const disagreements = contestedList({})?.totals;
 
-  // The lead use cases that have a ranking in this release, built from the release at render time.
-  const boards = homeLeaderboards();
-  // Each card leads with the use case's ranking across studies (lib/use-case-headline.ts).
-  const orders = releaseBoards(catalogue.release_id);
-  const headlines = boards.map((leaderboard) => headlineForUseCase({
-    leaderboard,
-    board: orders?.get(leaderboard.use_case_slug),
-    singleTestStudies: singleTestStudyCount(leaderboard, (id) => query.record(id) ?? null),
-  }));
-  const fullReach = reachFromBoardsFile(releaseBoardsFile(catalogue.release_id), (id) => query.record(id)?.kind ?? null);
+  const boardsFile = releaseBoardsFile(catalogue.release_id);
+  const fullReach = reachFromBoardsFile(boardsFile, (id) => query.record(id)?.kind ?? null);
   const topReach = homeReach(fullReach.rows, fullReach.columns, 8);
+  const leaders = boardLeaders(boardsFile);
 
   return (
     <>
@@ -114,86 +102,82 @@ export default function BenchmarksPage() {
           </a>
         </nav>
 
-        {/* Prominent Biological Use-Case Quick Selector */}
-        <nav className={styles.useCaseNav} aria-label="Biological use cases">
-          <a className={styles.useCasePill} href="/use-cases/structure-prediction">Structure Prediction</a>
-          <a className={styles.useCasePill} href="/use-cases/variant-effect">Variant Effect</a>
-          <a className={styles.useCasePill} href="/use-cases/protein-design">Protein Design</a>
-          <a className={styles.useCasePill} href="/use-cases/transcriptomics">Transcriptomics</a>
-          <a className={styles.useCasePill} href="/use-cases/genomic-grammar">Genomic Grammar</a>
-        </nav>
-
-        {/* Value Proposition Pillars */}
-        <div className={styles.valueProps}>
-          {HOME_PILLARS.map((pillar) => (
-            <div key={pillar.title} className={styles.valuePropCard}>
-              <Image
-                src={pillar.src}
-                alt=""
-                width={48}
-                height={48}
-                decoding="async"
-                unoptimized
-                className={styles.valuePropImg}
-              />
-              <div>
-                <strong className={styles.valuePropTitle}>{pillar.title}</strong>
-                <p className={styles.valuePropDesc}>{pillar.description}</p>
-              </div>
+        {disagreements && (
+          <div className={styles.heroFooter}>
+            <div className={`${contested.notice} ${styles.compactNotice}`}>
+              <p>
+                <a href="/contested/?status=open">
+                  {disagreements.open} open {disagreements.open === 1 ? "disagreement" : "disagreements"} between studies
+                </a>
+                {disagreements.settled > 0 && <>, {disagreements.settled} settled</>} in this release.
+                {HOME_NOTICE && (
+                  <>
+                    {" "}
+                    <a href={HOME_NOTICE.href}>{HOME_NOTICE.link}</a>
+                  </>
+                )}
+              </p>
             </div>
-          ))}
-        </div>
-
-        {/* Discrepancy Notice */}
-        {disagreements && <div className={contested.notice}>
-          {HOME_NOTICE && <p><strong>New.</strong> {HOME_NOTICE.text} <a href={HOME_NOTICE.href}>{HOME_NOTICE.link}</a></p>}
-          <p>
-            <a href="/contested/?status=open">{disagreements.open} open {disagreements.open === 1 ? "disagreement" : "disagreements"} between studies</a>
-            {disagreements.settled > 0 && <>, {disagreements.settled} settled</>} in this release.
-          </p>
-        </div>}
+          </div>
+        )}
       </PageHeader>
 
       <div className="wrap content">
-        {/* Above-the-fold Unified Leaderboard */}
-        {boards.length > 0 && <section className={`${styles.leaderboardSection} headline-leaderboard`} aria-labelledby="leaderboard-heading">
-          <div className={styles.sectionHeader}>
-            <span className={styles.sectionKicker}>Use-case Leaderboards</span>
-            <h2 id="leaderboard-heading">Biological Model Rankings</h2>
-            <p className={styles.sectionIntro}>
-              Each card shows the top of a use case&apos;s ranking across every published study that compared the models, with the range of places the studies support.
-            </p>
+        {topReach.rows.length > 0 && <section className={styles.leaderboardSection} aria-labelledby="reach-heading">
+          <div className={styles.sectionHeaderRow}>
+            <div className={styles.sectionHeader}>
+              <span className={styles.sectionKicker}>Cross-task coverage</span>
+              <h2 id="reach-heading">Models across use cases</h2>
+              <p className={styles.sectionIntro}>
+                The top row shows who leads each use case across every published study; the rows below show how the most widely tested models place across those boards, with first on the left.
+              </p>
+            </div>
+            <a className={styles.sectionActionLink} href="/models/reach/">
+              All {fullReach.rows.length} models
+            </a>
           </div>
-          <GeoTakeaway
-            data={homepageTakeaway(headlines)}
-            testId="home-geo-takeaway"
-          />
-          <h3>{SINGLE_TEST_HEADING}</h3>
-          <p className={styles.sectionIntro}>
-            Each tab ranks models on one test of a use case, from the published results in this release. A tab marked Proxy ranks on a test that reviewers judged a proxy for the use case, not a direct test of it. Open a row for its source, review status and baseline.
+          <ModelReachMatrix rows={topReach.rows} columns={topReach.columns} groups={fullReach.groups} leaders={leaders} />
+          <p className={`${styles.sectionFooter} ${styles.inlineLinks}`}>
+            <a href="/models/reach/">See all {fullReach.rows.length} models across use cases</a>
+            {useCases > 0 && (
+              <>
+                {" · "}
+                <a href="/use-cases/">Browse all {useCases} {useCases === 1 ? "use case" : "use cases"}</a>{" "}
+                <span className={styles.muted}>(including somatic, RNA fusion, RNA structure and single-cell)</span>
+              </>
+            )}
           </p>
-          <UnifiedLeaderboard
-            boards={boards}
-            release={{ id: catalogue.release_id, released_at: catalogue.released_at }}
-            showCategorySwitcher={true}
-            showParetoHighlight={true}
-          />
           <HowToCite title="Use-case leaderboards" path="/" releaseId={catalogue.release_id} className={`${styles.muted} ${styles.inlineLinks}`} compact />
         </section>}
 
-        {topReach.rows.length > 0 && <section className={styles.leaderboardSection} aria-labelledby="reach-heading">
+        <section className={styles.methodologySection} aria-labelledby="methodology-heading">
           <div className={styles.sectionHeader}>
-            <span className={styles.sectionKicker}>Cross-task coverage</span>
-            <h2 id="reach-heading">Models across use cases</h2>
+            <span className={styles.sectionKicker}>Methodology</span>
+            <h2 id="methodology-heading">How rankings work</h2>
             <p className={styles.sectionIntro}>
-              How the most widely ranked models place across use-case boards. Each bar shows the range of positions from studies in this release, with first on the left.
+              Every ranking comes from head-to-head comparisons inside published studies, with direct links back to each source record and protocol.
             </p>
           </div>
-          <ModelReachMatrix rows={topReach.rows} columns={topReach.columns} groups={fullReach.groups} />
-          <p className={styles.inlineLinks}>
-            <a href="/models/reach/">See all {fullReach.rows.length} models across use cases</a>
-          </p>
-        </section>}
+          <div className={styles.valueProps}>
+            {HOME_PILLARS.map((pillar) => (
+              <div key={pillar.title} className={styles.valuePropCard}>
+                <Image
+                  src={pillar.src}
+                  alt=""
+                  width={48}
+                  height={48}
+                  decoding="async"
+                  unoptimized
+                  className={styles.valuePropImg}
+                />
+                <div>
+                  <strong className={styles.valuePropTitle}>{pillar.title}</strong>
+                  <p className={styles.valuePropDesc}>{pillar.description}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
 
         {/* Database Search & Supporting Content Wrapped in Explorer */}
         <Explorer

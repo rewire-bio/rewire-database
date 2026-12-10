@@ -446,12 +446,13 @@ describe("Feature 11: Generative Engine Optimization (GEO) Lead Summaries", () =
     expect(unranked.primaryStatement).toBe("CustomBioModel has no ranked result on a use-case protocol in this release.");
   });
 
-  it("TC-GEO-06: Homepage SSR renders the takeaway from the release's leaderboards", () => {
+  it("TC-GEO-06: Homepage SSR renders the cross-study Models across use cases matrix with pinned Top ranked leaders", () => {
     const html = renderToStaticMarkup(<BenchmarksPage />);
-    expect(html).toMatch(/<section[^>]*class="[^"]*geo-takeaway[^"]*"[^>]*data-geo-takeaway="true"/i);
-    expect(html).toContain("Benchmark Takeaway");
-    const [first] = homeLeaderboards();
-    expect(html).toContain(first.use_case_title);
+    expect(html).toContain('id="reach-heading"');
+    expect(html).toContain("Models across use cases");
+    expect(html).toContain('data-testid="reach-leaders-row"');
+    expect(html).toContain("Top ranked");
+    expect(html).toContain('href="/use-cases/protein-variant-effect-prediction/#order"');
   });
 
   it("TC-GEO-07: Use-case page SSR renders the takeaway and ranking from the release", () => {

@@ -82,6 +82,37 @@ export type ReachCell =
 export type ReachColumn = { slug: string; label: string; domain: string };
 export type ReachRow = { id: string; name: string; cells: Record<string, ReachCell>; domains: string[]; ranked: number };
 
+export type ReachLeader = {
+  /** All models whose best position on the board is 1, ordered by narrowest upper bound first. */
+  names: string[];
+  /** Best/worst position of the lead name (names[0]). */
+  positions: [number, number];
+  /** Total ranked models on this board. */
+  of: number;
+  /** True only when a single model is unambiguously #1 (names.length === 1 && positions[1] === 1). */
+  settled: boolean;
+};
+
+/** For each board with at least 2 ranked rows, returns the model(s) that could be #1. */
+export function boardLeaders(file: BoardsFile | null): Record<string, ReachLeader> {
+  if (!file) return {};
+  const out: Record<string, ReachLeader> = {};
+  for (const board of file.boards) {
+    if (board.rows.length < 2) continue;
+    const firsts = board.rows
+      .filter((r) => r.positions[0] === 1)
+      .sort((a, b) => a.positions[1] - b.positions[1] || a.name.localeCompare(b.name));
+    if (!firsts.length) continue;
+    out[board.use_case] = {
+      names: firsts.map((r) => r.name),
+      positions: firsts[0].positions,
+      of: board.rows.length,
+      settled: firsts.length === 1 && firsts[0].positions[1] === 1,
+    };
+  }
+  return out;
+}
+
 export const RULE = "Model records ranked on at least one use-case board and compared on boards in at least two groups of use cases, most groups first, then most boards ranked.";
 
 /** The rows and columns of the reach view. Rows follow RULE; columns are the use cases any row reaches, by group. */

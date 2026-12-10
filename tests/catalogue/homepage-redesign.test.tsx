@@ -3,8 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { renderToStaticMarkup } from "react-dom/server";
 import BenchmarksPage from "@/app/page";
-import { homeLeaderboards } from "@/lib/release-leaderboard";
-import { boardStats, boardStatsText } from "@/lib/use-case-leaderboard";
+import { homeReach, reachFromBoardsFile } from "@/lib/model-reach";
+import { releaseBoardsFile } from "@/lib/use-case-boards";
 import { buildCatalogue } from "@/lib/catalogue-build";
 
 vi.mock("next/link", () => ({
@@ -24,7 +24,7 @@ vi.mock("next/link", () => ({
 }));
 
 describe("Homepage Redesign (TC-HP-01 to TC-HP-08)", () => {
-  it("TC-HP-01: Renders hero positioning headline and subhead", () => {
+  it("TC-HP-01: Renders hero positioning headline and subhead without legacy category pills", () => {
     const html = renderToStaticMarkup(<BenchmarksPage />);
 
     expect(html).toContain("Independent Benchmarks for Biological Models");
@@ -32,49 +32,55 @@ describe("Homepage Redesign (TC-HP-01 to TC-HP-08)", () => {
     expect(html).toContain("The Independent Standard for Biological AI");
     expect(html).toContain("Which model for which job, ordered across every published study that compared them. Every number links to its source.");
     expect(html).not.toContain("one protocol at a time");
-    expect(html).toContain("Per-Use-Case Rankings");
-    expect(html).toContain("Protocol Baselines");
-    expect(html).toContain("Independence and Coverage");
+    expect(html).not.toMatch(/<nav[^>]*aria-label="Biological use cases"[^>]*>/);
     expect(html).not.toContain("noise ceilings");
-    expect(html).toContain("Source Evidence");
   });
 
-  it("TC-HP-02: Renders prominent biological use-case selector with links to all 5 use cases", () => {
+  it("TC-HP-02: Leads with Cross-task coverage / Models across use cases and pinned Top ranked row without legacy tables", () => {
     const html = renderToStaticMarkup(<BenchmarksPage />);
 
-    expect(html).toMatch(/<nav[^>]*aria-label="Biological use cases"[^>]*>/);
-    expect(html).toContain('href="/use-cases/structure-prediction"');
-    expect(html).toContain('href="/use-cases/variant-effect"');
-    expect(html).toContain('href="/use-cases/protein-design"');
-    expect(html).toContain('href="/use-cases/transcriptomics"');
-    expect(html).toContain('href="/use-cases/genomic-grammar"');
-  });
-
-  it("TC-HP-03: Embeds UnifiedLeaderboard within headline-leaderboard section", () => {
-    const html = renderToStaticMarkup(<BenchmarksPage />);
-
-    expect(html).toMatch(/<section[^>]*class="[^"]*headline-leaderboard[^"]*"/);
-    expect(html).toContain("Biological Model Rankings");
-    // The table shows the release's rows for the first lead use case that has a ranking.
-    const [first] = homeLeaderboards();
-    expect(html).toContain("<table");
-    expect(html).toContain(first.rows[0].model_name.replace(/&/g, "&amp;"));
-    expect(html).toContain(`/database/result/${encodeURIComponent(first.rows[0].source_record_id)}/`);
+    expect(html).toContain('id="reach-heading"');
+    expect(html).toContain("Cross-task coverage");
+    expect(html).toContain("Models across use cases");
+    expect(html).toContain('data-testid="reach-leaders-row"');
+    expect(html).toContain("Top ranked");
+    expect(html).toContain("ESCOTT");
+    expect(html).toContain("CADD");
+    expect(html).toContain('href="/models/reach/"');
+    expect(html).not.toContain('data-testid="home-geo-takeaway"');
+    expect(html).not.toContain("One test at a time");
+    expect(html).not.toContain('role="tablist"');
+    expect(html).not.toContain('role="tab"');
+    expect(html).not.toContain('data-testid="leaderboard-stats"');
     expect(html).not.toContain("Capability Index");
   });
 
-  it("TC-HP-03b: Shows a tab for every homepage board, marks the proxy ones, and names what each rests on and the pinned release", () => {
-    const html = renderToStaticMarkup(<BenchmarksPage />).replace(/<!-- -->/g, "").replace(/&#x27;/g, "'");
-    const boards = homeLeaderboards();
-    const tabs = [...html.matchAll(/<button[^>]*role="tab"[^>]*>([\s\S]*?)<\/button>/g)].map((m) => m[1].replace(/<[^>]+>/g, "").replace(/&amp;/g, "&"));
-    expect(tabs).toEqual(boards.map((b) => `${b.use_case_title}${b.protocol!.relevance === "proxy" ? " Proxy" : ""}`));
-    expect(tabs.some((t) => t.endsWith(" Proxy"))).toBe(boards.some((b) => b.protocol!.relevance === "proxy"));
+  it("TC-HP-03: Renders the 4 methodology diagram cards under How rankings work after Models across use cases", () => {
+    const html = renderToStaticMarkup(<BenchmarksPage />);
 
-    const { catalogue } = buildCatalogue();
-    const stats = html.match(/<p[^>]*data-testid="leaderboard-stats"[^>]*>([\s\S]*?)<\/p>/)![1];
-    expect(stats).toBe(`${boardStatsText(boardStats(boards[0]))} Data release ${catalogue.release_id}, published ${catalogue.released_at.slice(0, 10)}.`);
+    expect(html).toContain('id="methodology-heading"');
+    expect(html).toContain("How rankings work");
+    expect(html).toContain("Per-Use-Case Rankings");
+    expect(html).toContain("Protocol Baselines");
+    expect(html).toContain("Independence and Coverage");
+    expect(html).toContain("Source Evidence");
+    expect(html).toContain("images/pillars/");
+    expect(html.indexOf('id="reach-heading"')).toBeLessThan(html.indexOf('id="methodology-heading"'));
+  });
+
+  it("TC-HP-03b: Shows the pinned release and links matrix columns to their use-case boards", () => {
+    const html = renderToStaticMarkup(<BenchmarksPage />).replace(/<!-- -->/g, "").replace(/&#x27;/g, "'");
+    const { catalogue, query } = buildCatalogue();
+    const fullReach = reachFromBoardsFile(releaseBoardsFile(catalogue.release_id), (id) => query.record(id)?.kind ?? null);
+    const topReach = homeReach(fullReach.rows, fullReach.columns, 8);
+
     expect(catalogue.release_id).toMatch(/^\d{4}-\d{2}-\d{2}-[a-f0-9]{12}$/);
-    expect(html).not.toContain("Benchmark board");
+    expect(html).toContain(`Release ${catalogue.released_at.slice(0, 10)}`);
+    expect(html).toContain(catalogue.release_id);
+    for (const column of topReach.columns) {
+      expect(html).toContain(`href="/use-cases/${column.slug}/#order"`);
+    }
+    expect(query.release().release_id).toBe(catalogue.release_id);
   });
 
   it("TC-HP-04: Retains backward-compatible 'Ways to start' navigation", () => {

@@ -5,7 +5,7 @@ import BenchmarksPage from "@/app/page";
 import ModelPage from "@/app/database/model/[id]/page";
 import MethodPage from "@/app/database/method/[id]/page";
 import { buildCatalogue } from "@/lib/catalogue-build";
-import { allUseCaseLeaderboards, homeLeaderboards } from "@/lib/release-leaderboard";
+import { allUseCaseLeaderboards } from "@/lib/release-leaderboard";
 import { boardsForRecord, releaseBoards } from "@/lib/use-case-boards";
 import { generateAgentsMd, generateLlmsFullText, generateLlmsTxt } from "@/lib/llm-discoverability";
 import { ORDER_HEADING, SINGLE_TEST_HEADING, placesText, headlineForUseCase } from "@/lib/use-case-headline";
@@ -21,15 +21,18 @@ const orders = releaseBoards(catalogue.release_id);
 const text = (html: string) => html.replace(/<!-- -->/g, "").replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 
 describe("the ranking across studies leads", () => {
-  it("on the homepage: one card per homepage use case with the top rows' position ranges, before the single-test tabs", () => {
+  it("on the homepage: leads with Models across use cases and the pinned Top ranked leaders, without single-test tabs", () => {
     const html = renderToStaticMarkup(<BenchmarksPage />);
-    const cards = html.split('data-testid="order-card"').slice(1);
-    const withOrder = homeLeaderboards().filter((b) => (orders?.get(b.use_case_slug)?.rows.length ?? 0) >= 2);
-    expect(cards).toHaveLength(withOrder.length);
-    const first = orders!.get(withOrder[0].use_case_slug)!;
-    expect(text(cards[0])).toContain(`${placesText(first.rows[0].positions)} ${first.rows[0].name}`);
-    expect(html.indexOf('data-testid="order-card"')).toBeLessThan(html.indexOf(`<h3>${SINGLE_TEST_HEADING}</h3>`));
-    expect(html.indexOf(`<h3>${SINGLE_TEST_HEADING}</h3>`)).toBeLessThan(html.indexOf('role="tablist"'));
+    expect(html).toContain('id="reach-heading"');
+    expect(html).toContain("Models across use cases");
+    expect(html).toContain('data-testid="reach-leaders-row"');
+    const leaderRow = html.slice(html.indexOf('data-testid="reach-leaders-row"'), html.indexOf("</tr>", html.indexOf('data-testid="reach-leaders-row"')));
+    expect(text(leaderRow)).toContain("Top ranked");
+    expect(text(leaderRow)).toContain("ESCOTT");
+    expect(text(leaderRow)).toContain("CADD");
+    expect(leaderRow).toContain('href="/use-cases/protein-variant-effect-prediction/#order"');
+    expect(html).not.toContain(SINGLE_TEST_HEADING);
+    expect(html).not.toContain('role="tablist"');
     expect(html).toContain("Which model for which job, ordered across every published study that compared them. Every number links to its source.");
     expect(html).not.toContain("one protocol at a time");
   });

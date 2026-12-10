@@ -1,4 +1,5 @@
-import { COMPARED_TEXT, DOMAINS, positionOf, standing, type DomainGroup, type ReachCell, type ReachColumn, type ReachRow } from "@/lib/model-reach";
+import { COMPARED_TEXT, DOMAINS, positionOf, standing, type DomainGroup, type ReachCell, type ReachColumn, type ReachLeader, type ReachRow } from "@/lib/model-reach";
+import { ReachScrollFrame } from "./ReachScrollFrame";
 import styles from "./ModelReach.module.css";
 
 const boardHref = (slug: string) => `/use-cases/${slug}/#order`;
@@ -28,11 +29,16 @@ function Cell({ cell, column, model }: { cell: ReachCell | undefined; column: Re
 }
 
 /** Models by use case: where each is ranked, compared without a rank, or not compared. */
-export function ModelReachMatrix({ rows, columns, groups: domainList = DOMAINS }: { rows: ReachRow[]; columns: ReachColumn[]; groups?: readonly DomainGroup[] }) {
+export function ModelReachMatrix({ rows, columns, groups: domainList = DOMAINS, leaders }: {
+  rows: ReachRow[];
+  columns: ReachColumn[];
+  groups?: readonly DomainGroup[];
+  leaders?: Record<string, ReachLeader>;
+}) {
   const groups = domainList.map((d) => ({ ...d, span: columns.filter((c) => c.domain === d.id).length })).filter((d) => d.span);
   const firstOfGroup = new Set(groups.map((g) => columns.find((c) => c.domain === g.id)!.slug));
   return <figure className={styles.reach}>
-    <div className={styles.scroll} tabIndex={0} role="region" aria-label="Use cases each model is compared on">
+    <ReachScrollFrame label="Use cases each model is compared on">
       <table className={styles.matrix}>
         <caption className={styles.srOnly}>Each model&apos;s place on the board of each use case it is compared on</caption>
         <thead>
@@ -48,14 +54,39 @@ export function ModelReachMatrix({ rows, columns, groups: domainList = DOMAINS }
           </tr>
         </thead>
         <tbody>
+          {leaders && <tr className={styles.leaderRow} data-testid="reach-leaders-row">
+            <th scope="row">
+              Top ranked
+              <span className={styles.meta}>best on each board</span>
+            </th>
+            {columns.map((c) => {
+              const leader = leaders[c.slug];
+              const groupClass = firstOfGroup.has(c.slug) ? styles.groupStart : "";
+              if (!leader) {
+                return <td key={c.slug} className={`${styles.none} ${groupClass}`}><span className={styles.srOnly}>No ranking yet</span></td>;
+              }
+              const title = leader.settled
+                ? `Top ranked on ${c.label}: ${leader.names[0]} (#1 of ${leader.of})`
+                : `Could be first on ${c.label}: ${leader.names.join(", ")} (of ${leader.of})`;
+              return <td key={c.slug} className={`${styles.leaderCell} ${groupClass}`}>
+                <a href={boardHref(c.slug)} title={title}>
+                  <span className={styles.leaderName}>{leader.names[0]}</span>
+                  <span className={leader.settled ? styles.leaderSettled : styles.leaderTied}>
+                    {leader.settled ? "#1" : `+${leader.names.length - 1} tied`}
+                  </span>
+                </a>
+              </td>;
+            })}
+          </tr>}
           {rows.map((r) => <tr key={r.id}>
             <th scope="row"><a href={`/database/model/${encodeURIComponent(r.id)}/`}>{r.name}</a><span className={styles.meta}>ranked on {r.ranked} of {Object.keys(r.cells).length}</span></th>
             {columns.map((c) => <Cell key={c.slug} cell={r.cells[c.slug]} column={c} model={r.name} />)}
           </tr>)}
         </tbody>
       </table>
-    </div>
+    </ReachScrollFrame>
     <figcaption className={styles.legend}>
+      {leaders && <span><span className={styles.legendLeader} aria-hidden="true">#1</span>Top ranked: the #1 model on each board (or narrowest co-leader with +N tied when studies do not separate first place).</span>}
       <span><span className={styles.legendTrack} aria-hidden="true"><span /></span>Ranked: the bar is the place the board gives, first on the left; a long bar means the studies do not settle it.</span>
       <span><span className={styles.legendCompared}>1 study</span>Compared, not ranked.</span>
       <span><span className={styles.legendNone} aria-hidden="true" />Not compared.</span>

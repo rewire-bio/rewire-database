@@ -1,4 +1,7 @@
+import { gunzipSync } from "node:zlib";
+import { recordReference, type CatalogueRecord } from "../shared/omics/catalogue-query";
 import { openPreparedCatalogue, type PreparedCatalogue } from "../shared/omics/prepared-catalogue";
+import type { ResolvedMapping } from "../shared/omics/use-cases";
 import { dataPath, dataPin } from "./data-pin";
 import { createUseCaseStore } from "./use-case-store";
 
@@ -42,4 +45,77 @@ export function preparedUseCases(catalogue: PreparedCatalogue): ReturnType<Prepa
     }
   }
   return useCases.query;
+}
+
+/**
+ * Decodes only the active mapping fields needed by `useCaseSummaries` (skipping sources,
+ * pagination budgets, and unneeded result links) across all use cases in one shared record pass.
+ * Returns null for non-3.x files or test fixtures so callers fall back to `accumulateUseCaseDetail`.
+ */
+export function preparedUseCaseSummaryMappings(catalogue: PreparedCatalogue): Map<string, ResolvedMapping[]> | null {
+  if (cached?.catalogue !== catalogue || catalogue.meta("serving_contract_version")?.split(".")[0] !== "3") return null;
+  const db = new DatabaseSync(cached.file, { readOnly: true });
+  try {
+    const unzip = (gz: Uint8Array) => JSON.parse(gunzipSync(gz).toString("utf8")) as unknown;
+    const recordStmt = db.prepare("SELECT gz FROM records WHERE id = ?");
+    const seen = new Map<string, CatalogueRecord | null>();
+    const refSeen = new Map<string, CatalogueRecord | null>();
+    const load = (id: string): CatalogueRecord | null => {
+      if (!seen.has(id)) {
+        const row = recordStmt.get(id) as { gz: Uint8Array } | undefined;
+        seen.set(id, row ? (unzip(row.gz) as CatalogueRecord) : null);
+      }
+      return seen.get(id)!;
+    };
+    const decode = (item: unknown): unknown => {
+      if (Array.isArray(item)) return item.map(decode);
+      if (!item || typeof item !== "object") return item;
+      const obj = item as Record<string, unknown>;
+      const keys = Object.keys(obj);
+      if (keys.length === 1 && keys[0] === "$r") return load(obj.$r as string);
+      if (keys.length === 1 && keys[0] === "$ref") {
+        const id = obj.$ref as string;
+        if (!refSeen.has(id)) {
+          const full = load(id);
+          refSeen.set(id, full ? recordReference(full) : null);
+        }
+        return refSeen.get(id);
+      }
+      const out: Record<string, unknown> = {};
+      for (const k of keys) out[k] = decode(obj[k]);
+      return out;
+    };
+
+    const rows = db.prepare("SELECT key, gz FROM use_case_entries WHERE section = ?").all("mappings") as { key: string; gz: Uint8Array }[];
+    const result = new Map<string, ResolvedMapping[]>();
+    for (const row of rows) {
+      const rawMappings = unzip(row.gz) as (ResolvedMapping & { evaluations?: unknown[] })[];
+      const mapped: ResolvedMapping[] = rawMappings.map((m) => {
+        const active = m.lifecycle === "active";
+        const held = !active && !["withdrawn", "superseded"].includes(m.lifecycle);
+        if (!active && !held) return m;
+        if (!active) return { ...m, protocol: decode(m.protocol) as ResolvedMapping["protocol"], evaluations: [] };
+        return {
+          ...m,
+          protocol: decode(m.protocol) as ResolvedMapping["protocol"],
+          evaluations: (m.evaluations || []).map((ev) => {
+            const e = ev as ResolvedMapping["evaluations"][number];
+            return {
+              ...e,
+              evaluation: decode(e.evaluation) as ResolvedMapping["evaluations"][number]["evaluation"],
+              configurations: decode(e.configurations) as ResolvedMapping["evaluations"][number]["configurations"],
+              results: (e.results || []).map((res) => ({
+                ...res,
+                result: decode(res.result) as ResolvedMapping["evaluations"][number]["results"][number]["result"],
+              })),
+            };
+          }),
+        };
+      });
+      result.set(row.key, mapped);
+    }
+    return result;
+  } finally {
+    db.close();
+  }
 }

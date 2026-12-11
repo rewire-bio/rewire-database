@@ -4,6 +4,8 @@ export const SITE = "https://benchmarks.rewirebio.io";
 export const MARKETPLACE = "rewire-bio/rewire-benchmarks";
 export const PLUGIN = "bio-model-benchmarks";
 export const GRAPH_SERVER = "rewire-benchmark-graph";
+export const HOSTED_MCP_SERVER = "rewire-benchmark-database";
+export const MCP_ENDPOINT = `${SITE}/mcp`;
 /** The rdf-kg-mcp release tag every setup command installs. Keep it at the tag the plugin's .mcp.json in rewire-benchmarks uses. */
 export const RDF_KG_MCP_VERSION = "v0.4.0";
 export const RDF_KG_MCP = `git+https://github.com/rewire-bio/rdf-kg-mcp@${RDF_KG_MCP_VERSION}`;
@@ -15,6 +17,13 @@ export const kgArchiveUrl = (releaseId: string) => `${KG_RELEASES}/kg/${releaseI
 export const kgManifestUrl = (releaseId: string) => `${KG_RELEASES}/kg/${releaseId}/manifest.json`;
 
 export const pluginCommands = [`/plugin marketplace add ${MARKETPLACE}`, `/plugin install ${PLUGIN}@rewire-benchmarks`];
+
+export const claudeHostedMcpAdd = (endpoint = MCP_ENDPOINT) =>
+  `claude mcp add --transport http ${HOSTED_MCP_SERVER} ${endpoint}`;
+
+export const hostedMcpJson = (endpoint = MCP_ENDPOINT) => JSON.stringify({
+  mcpServers: { [HOSTED_MCP_SERVER]: { type: "http", url: endpoint } },
+}, null, 2);
 
 export const claudeMcpAdd = (bundle = KG_ALIAS) =>
   `claude mcp add ${GRAPH_SERVER} -- uvx --from ${RDF_KG_MCP} rdf-kg-mcp serve ${bundle}`;

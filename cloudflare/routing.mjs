@@ -16,9 +16,13 @@ export function isCatalogueApi(pathname) {
 export function isPublicApi(pathname) {
   return pathname === "/api/v1" || pathname.startsWith("/api/v1/");
 }
+/** The hosted read-only Streamable HTTP MCP endpoint (/mcp), served from the same release. */
+export function isMcpEndpoint(pathname) {
+  return pathname === "/mcp" || pathname === "/mcp/";
+}
 /** Submissions, curation and sign-in go to Firebase; everything else to the frontend. */
 export function isProxied(pathname) {
-  return !isCatalogueApi(pathname) && !isPublicApi(pathname) && PROXY_PREFIXES.some(prefix => pathname === prefix || pathname.startsWith(`${prefix}/`));
+  return !isCatalogueApi(pathname) && !isPublicApi(pathname) && !isMcpEndpoint(pathname) && PROXY_PREFIXES.some(prefix => pathname === prefix || pathname.startsWith(`${prefix}/`));
 }
 export function isDownload(pathname) {
   return pathname === "/omics" || pathname.startsWith("/omics/") || pathname === "/benchmark-literature" || pathname.startsWith("/benchmark-literature/");

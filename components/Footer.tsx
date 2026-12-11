@@ -24,6 +24,7 @@ export default function Footer() {
           </div>
           <div className="col">
             <h3>Project</h3>
+            <a href="https://rewirebio.io/services/">Services &amp; audits ↗</a>
             <a href="https://github.com/rewire-bio">GitHub ↗</a>
             <a href="mailto:tim@rewire.it">tim@rewire.it</a>
             <a href="https://rewirebio.io/feed.xml">RSS ↗</a>

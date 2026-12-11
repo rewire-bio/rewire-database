@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import ts from "typescript";
 import worker, { UPSTREAM_FETCH, resetObservedIdentity } from "../cloudflare/worker.mjs";
-import { isCatalogueApi, isProxied, isPublicApi } from "../cloudflare/routing.mjs";
+import { isCatalogueApi, isMcpEndpoint, isProxied, isPublicApi } from "../cloudflare/routing.mjs";
 import { API_BROWSER_CACHE, cacheKey, cacheableRequest, storableResponse } from "../cloudflare/page-cache.mjs";
 
 const ORIGIN = "https://rewire-database-web-abc123-nw.a.run.app";
@@ -78,6 +78,28 @@ describe("independent Cloudflare frontend", () => {
     expect(response.headers.has("cdn-cache-control")).toBe(false);
     expect(response.headers.has("cloudflare-cdn-cache-control")).toBe(false);
     if (status === 307) expect(response.headers.get("location")).toBe("https://raw.githubusercontent.com/rewire-bio/rewire-benchmark-data/a/x.csv.gz");
+    expect(store.size).toBe(0);
+  });
+  it("routes /mcp to the frontend uncached and strips credentials", async () => {
+    expect(isMcpEndpoint("/mcp")).toBe(true);
+    expect(isMcpEndpoint("/mcp/")).toBe(true);
+    expect(isProxied("/mcp")).toBe(false);
+    const fetcher = vi.fn(async () => new Response("{}", {
+      status: 200,
+      headers: { "content-type": "application/json", "cache-control": "no-store", "x-rewire-frontend": FRONTEND, "x-rewire-data-release": RELEASE },
+    }));
+    vi.stubGlobal("fetch", fetcher);
+    const response = await worker.fetch(new Request("https://benchmarks.rewirebio.io/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: "a=1", authorization: "Bearer x" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+    }), env);
+    const [upstream] = fetcher.mock.calls[0] as unknown as [Request];
+    expect(upstream.url).toBe(`${ORIGIN}/mcp`);
+    expect(upstream.headers.has("cookie")).toBe(false);
+    expect(upstream.headers.has("authorization")).toBe(false);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("x-rewire-cache")).toBe("BYPASS");
     expect(store.size).toBe(0);
   });
   it("leaves the origin's headers on public pages it does not cache", async () => {

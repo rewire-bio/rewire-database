@@ -626,6 +626,7 @@ jobs:
               code=${result%% *}; seconds=${result##* }
               echo "$path attempt $attempt: HTTP $code in ${seconds}s"
               if [ "$code" = 200 ] && awk "BEGIN{exit !($seconds < 5)}"; then ok=1; break; fi
+              if [ "$attempt" = 1 ]; then echo "::warning::First request to $path took ${seconds}s (>= 5s cold-start threshold; HTTP $code)"; fi
               sleep 10
             done
             if [ "$ok" != 1 ]; then echo "::error::$path did not answer within 5 seconds after 18 attempts"; exit 1; fi

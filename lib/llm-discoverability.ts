@@ -16,7 +16,9 @@ import {
 import { singleTestStudyCount, type RecordLookup } from "./single-test-studies";
 import {
   SITE,
+  MCP_ENDPOINT,
   pluginCommands,
+  claudeHostedMcpAdd,
   claudeMcpAdd,
   mcpJson,
   kgArchiveUrl,
@@ -100,7 +102,11 @@ Claude Code, one plugin with three MCP servers (the knowledge graph, genomic dat
 
     ${pluginCommands.join("\n    ")}
 
-Knowledge graph only:
+Hosted read-only MCP (Streamable HTTP at ${MCP_ENDPOINT}, no local install):
+
+    ${claudeHostedMcpAdd()}
+
+Knowledge graph only (local SPARQL bundle):
 
     ${claudeMcpAdd()}
 
@@ -324,6 +330,10 @@ All procedures are accessible via HTTP GET. Every procedure except \`catalogue.r
 Install Claude Code plugin:
 
     ${pluginCommands.join("\n    ")}
+
+Hosted read-only MCP (${MCP_ENDPOINT}):
+
+    ${claudeHostedMcpAdd()}
 
 Knowledge Graph MCP connection:
 

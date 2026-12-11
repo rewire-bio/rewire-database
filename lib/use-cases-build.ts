@@ -1,5 +1,5 @@
 import { buildCatalogue } from "./catalogue-build";
-import { preparedUseCases } from "./prepared";
+import { preparedUseCaseSummaryMappings, preparedUseCases } from "./prepared";
 import type { CatalogueRecord } from "../shared/omics/catalogue-query";
 import type { UseCaseDetail, UseCaseQuery, ResolvedMapping } from "../shared/omics/use-cases";
 import { summariseUseCaseEvidence, type EvidenceSummary } from "./use-case-summary";
@@ -78,15 +78,22 @@ export function fullUseCaseDetail(slug: string): UseCaseDetail | null {
 let summaries: { value: ReturnType<typeof buildUseCases>; summaries: Record<string, EvidenceSummary> } | undefined;
 
 /** Index-card evidence summaries, keyed by slug, computed once per release and
- * process. The counts depend on each evaluation's configurations, not on its
- * result rows, so result pages are not read. */
+ * process. Reads only mapping/protocol/evaluation/result summary fields when
+ * backed by a 3.x prepared SQLite file, falling back to accumulateUseCaseDetail otherwise. */
 export function useCaseSummaries(): Record<string, EvidenceSummary> {
   const value = buildUseCases();
   if (summaries?.value !== value) {
     const computed: Record<string, EvidenceSummary> = {};
-    for (const entry of value.entries) {
-      const detail = accumulateUseCaseDetail(value.query, entry.slug, { results: false });
-      if (detail) computed[entry.slug] = summariseUseCaseEvidence(detail.mappings, entry.evidence_gaps.length);
+    const fast = preparedUseCaseSummaryMappings(buildCatalogue().query);
+    if (fast) {
+      for (const entry of value.entries) {
+        computed[entry.slug] = summariseUseCaseEvidence(fast.get(entry.id) ?? [], entry.evidence_gaps.length);
+      }
+    } else {
+      for (const entry of value.entries) {
+        const detail = accumulateUseCaseDetail(value.query, entry.slug, { results: false });
+        if (detail) computed[entry.slug] = summariseUseCaseEvidence(detail.mappings, entry.evidence_gaps.length);
+      }
     }
     summaries = { value, summaries: computed };
   }

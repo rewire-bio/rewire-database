@@ -9,7 +9,7 @@ const DATA_RELEASE = /^\d{4}-\d{2}-\d{2}-[a-f0-9]{12}$/;
 export const EDGE_TTL_SECONDS = 7 * 24 * 60 * 60;
 /** How long a Worker keeps using the identity it last saw from the origin. */
 export const IDENTITY_TTL_MS = 60_000;
-const PRIVATE_PREFIXES = ["/contribute", "/_analytics", "/api", "/__/auth", "/omics", "/benchmark-literature"];
+const PRIVATE_PREFIXES = ["/contribute", "/_analytics", "/api", "/__/auth", "/omics", "/benchmark-literature", "/mcp"];
 const UNCACHED_FILES = new Set(["/deployment.json", "/release-manifest.json"]);
 // Request headers that make a Next.js request an RSC payload, a prefetch, an
 // intercepted route or a server action rather than a full HTML document.

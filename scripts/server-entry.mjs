@@ -67,4 +67,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   process.env.REWIRE_DATA_ROOT = root;
   console.log(`Checked data release ${pin.release_id} for frontend ${frontend} in ${Date.now() - started} ms`);
   await import(pathToFileURL(process.env.REWIRE_NEXT_SERVER || path.join(here, '../../server.js')).href);
+  const port = process.env.PORT || '3000';
+  const warmTimer = setTimeout(() => {
+    fetch(`http://127.0.0.1:${port}/use-cases/`).catch(() => {});
+  }, 800);
+  warmTimer.unref?.();
 }

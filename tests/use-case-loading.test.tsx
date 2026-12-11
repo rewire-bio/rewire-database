@@ -97,4 +97,16 @@ describe("use-case question discovery", () => {
     list.mockResolvedValue(page("",0)); await click("Next page"); await click("Show all use cases"); expect(text()).toContain("Initial question");
   });
 
+  it("computes useCaseSummaries in exact parity with accumulateUseCaseDetail", async () => {
+    const { accumulateUseCaseDetail, buildUseCases, useCaseSummaries } = await import("../lib/use-cases-build");
+    const { summariseUseCaseEvidence } = await import("../lib/use-case-summary");
+    const { query, entries } = buildUseCases();
+    const fast = useCaseSummaries();
+    expect(Object.keys(fast).length).toBe(entries.length);
+    for (const entry of entries) {
+      const detail = accumulateUseCaseDetail(query, entry.slug, { results: false })!;
+      expect(fast[entry.slug]).toEqual(summariseUseCaseEvidence(detail.mappings, entry.evidence_gaps.length));
+    }
+  });
+
 });

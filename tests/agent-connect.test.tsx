@@ -9,7 +9,7 @@ vi.mock("@/lib/use-case-boards", () => ({ releaseBoards: () => null }));
 const nav = vi.hoisted(() => ({ path: "/" }));
 vi.mock("next/navigation", () => ({ usePathname: () => nav.path }));
 
-import { agentGuide, claudeMcpAdd, discrepancyApi, examplePrompts, kgArchiveUrl, mcpJson, pluginCommands, rerunPrompt, KG_ALIAS, RDF_KG_MCP_VERSION } from "../lib/agent-connect";
+import { agentGuide, claudeHostedMcpAdd, claudeMcpAdd, discrepancyApi, examplePrompts, hostedMcpJson, kgArchiveUrl, mcpJson, pluginCommands, rerunPrompt, KG_ALIAS, MCP_ENDPOINT, RDF_KG_MCP_VERSION } from "../lib/agent-connect";
 import { generateAgentsMd } from "../lib/llm-discoverability";
 import AgentsPage from "../app/agents/page";
 import AgentConnect from "../components/AgentConnect";
@@ -94,6 +94,17 @@ describe("connect your agent", () => {
     for (const line of pluginCommands) expect(markup).toContain(line);
     expect(markup).toContain('href="/agents/"');
     expect(markup).toContain("Copy the install commands");
+  });
+
+  it("publishes the hosted read-only /mcp connection on /agents and in text guides", () => {
+    expect(MCP_ENDPOINT).toBe("https://benchmarks.rewirebio.io/mcp");
+    expect(claudeHostedMcpAdd()).toBe("claude mcp add --transport http rewire-benchmark-database https://benchmarks.rewirebio.io/mcp");
+    expect(JSON.parse(hostedMcpJson()).mcpServers["rewire-benchmark-database"]).toEqual({ type: "http", url: MCP_ENDPOINT });
+    const page = renderToStaticMarkup(<AgentsPage />);
+    expect(page).toContain("Hosted MCP (no install)");
+    expect(page).toContain(claudeHostedMcpAdd());
+    expect(agentGuide(releaseId)).toContain(claudeHostedMcpAdd());
+    expect(generateAgentsMd(releaseId)).toContain(claudeHostedMcpAdd());
   });
 });
 

@@ -6,7 +6,7 @@ import SetupTabs from "@/components/agents/SetupTabs";
 import { socialMetadata } from "@/lib/catalogue-sharing";
 import { dataPin } from "@/lib/data-pin";
 import {
-  claudeMcpAdd, discrepancyApi, discrepancyQueries, examplePrompts, kgArchiveUrl, mcpJson, pluginCommands, GRAPH_SERVER, KG_ALIAS, PLUGIN, PLUGIN_MCP_URL, SKILL_URL,
+  claudeHostedMcpAdd, claudeMcpAdd, discrepancyApi, discrepancyQueries, examplePrompts, hostedMcpJson, kgArchiveUrl, mcpJson, pluginCommands, GRAPH_SERVER, KG_ALIAS, MCP_ENDPOINT, PLUGIN, PLUGIN_MCP_URL, SKILL_URL,
 } from "@/lib/agent-connect";
 import styles from "./agents.module.css";
 
@@ -75,6 +75,11 @@ export default function AgentsPage() {
       <section aria-labelledby="setup-heading" className={styles.section}>
         <h2 id="setup-heading">Other ways to connect</h2>
         <SetupTabs tabs={[
+          { id: "hosted", label: "Hosted MCP (no install)", body: <>
+            <p>Connect directly to the read-only Streamable HTTP MCP server at <code>{MCP_ENDPOINT}</code> for release {releaseId}. Needs no local checkout or bundle download; <code>rdf-kg-mcp</code> remains available below for offline SPARQL.</p>
+            <CodeBlock code={claudeHostedMcpAdd()} />
+            <CodeBlock code={hostedMcpJson()} />
+          </> },
           { id: "graph", label: "Knowledge graph only", body: <>
             <p>Adds just the <code>{GRAPH_SERVER}</code> MCP server to Claude Code, without the skills, the commands or the other two servers.</p>
             <CodeBlock code={claudeMcpAdd()} />

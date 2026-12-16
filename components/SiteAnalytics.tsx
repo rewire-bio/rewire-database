@@ -38,13 +38,13 @@ export default function SiteAnalytics() {
     try {
       const saved = readConsent(localStorage.getItem(CONSENT_KEY));
       setChoice(saved);
-      if (saved !== "granted") localStorage.removeItem(CLIENT_KEY);
+      if (saved === "denied") localStorage.removeItem(CLIENT_KEY);
     } catch { /* No persistence when storage is unavailable. */ }
     setReady(true);
     const changed = (event: StorageEvent) => {
       if (event.key === CONSENT_KEY || event.key === null) {
         const next = readConsent(event.newValue);
-        if (next !== "granted") stop();
+        if (next === "denied") stop();
         else {
           clearTimeout(stopTimer.current);
           setStopping(false);
@@ -69,7 +69,7 @@ export default function SiteAnalytics() {
       try {
         const saved = readConsent(localStorage.getItem(CONSENT_KEY));
         setChoice(saved);
-        if (saved !== "granted") localStorage.removeItem(CLIENT_KEY);
+        if (saved === "denied") localStorage.removeItem(CLIENT_KEY);
       } catch { setChoice(null); }
       setFrameKey(key => key + 1);
     };
@@ -84,7 +84,9 @@ export default function SiteAnalytics() {
     };
   }, []);
 
-  const active = ready && publicPath && choice === "granted" && !blocked;
+  // Analytics is on unless the visitor opts out (UK PECR statistical-purposes exception, in force
+  // since 5 February 2026). Do Not Track and Global Privacy Control count as an opt-out.
+  const active = ready && publicPath && choice !== "denied" && !blocked;
   function sendPage() {
     if (!active || stopping) return;
     const page = publicPage(window.location, document.title);
@@ -149,17 +151,17 @@ export default function SiteAnalytics() {
       </span>
       {(preferences || (!choice && !blocked)) && (
         <section id="analytics-preferences" className={styles.notice} aria-label="Analytics preferences">
-          <p>With your permission, Google Analytics counts visits to public pages. Search terms, URL parameters and contribution pages are excluded. <a href="https://policies.google.com/privacy" target="_blank" rel="noreferrer">Google privacy policy</a></p>
+          <p>We use Google Analytics to count visits to public pages, only to see how the site is used. It sets analytics cookies. Search terms, URL parameters and contribution pages are excluded, and nothing is used for advertising. You can turn it off at any time. <a href="https://policies.google.com/privacy" target="_blank" rel="noreferrer">Google privacy policy</a></p>
           {blocked ? <p>Your browser’s privacy preference has disabled analytics.</p> : (
             <div className={styles.actions}>
-              <button type="button" onClick={() => choose("granted")}>Allow analytics</button>
-              <button type="button" onClick={() => choose("denied")}>No thanks</button>
+              <button type="button" onClick={() => choose("granted")}>{choice === "denied" ? "Turn on analytics" : "OK"}</button>
+              <button type="button" onClick={() => choose("denied")}>Turn off analytics</button>
             </div>
           )}
           {preferences && <button type="button" onClick={() => setPreferences(false)}>Close preferences</button>}
         </section>
       )}
-      {(active || stopping) && <iframe key={frameKey} ref={frame} src={`${ANALYTICS_FRAME_ORIGIN}/_analytics/`} title="Consented analytics" hidden aria-hidden="true" tabIndex={-1} sandbox="allow-scripts allow-same-origin" referrerPolicy="no-referrer" onLoad={sendPage} />}
+      {(active || stopping) && <iframe key={frameKey} ref={frame} src={`${ANALYTICS_FRAME_ORIGIN}/_analytics/`} title="Site analytics" hidden aria-hidden="true" tabIndex={-1} sandbox="allow-scripts allow-same-origin" referrerPolicy="no-referrer" onLoad={sendPage} />}
     </>
   );
 }

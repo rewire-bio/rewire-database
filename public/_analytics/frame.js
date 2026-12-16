@@ -1,4 +1,4 @@
-/* Isolate GA from parent history, form events and URLs. Loaded only after opt-in. */
+/* Isolate GA from parent history, form events and URLs. Loaded unless the visitor opts out. */
 (() => {
   "use strict";
   const origin = "https://benchmarks.rewirebio.io";

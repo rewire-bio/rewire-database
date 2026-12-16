@@ -20,11 +20,13 @@ Browser storage restrictions can still affect session metrics.
 
 The `scroll` events in reports are not real scrolling. Enhanced measurement's scroll event fires in the hidden frame about five seconds after each page view, because the frame's document is shorter than its viewport. Turn off **Scrolls** under the web stream's enhanced measurement settings, or ignore that event for this hostname. That is a property setting, shared with the blog, so it is not changed here.
 
-## Consent and private workflows
+## Opt-out and private workflows
 
-- No Google tag, analytics frame or collection request is initiated until the visitor chooses **Allow analytics**. Advertising consent stays denied and Google signals are disabled.
-- **No thanks**, Do Not Track and Global Privacy Control prevent loading. A host-local preference lasts 180 days. The footer's **Analytics preferences** control permits withdrawal; storage changes propagate between tabs.
-- After opt-in, the site stores a random pseudonymous client ID in host-local storage. The frame receives this ID so page views can be associated when third-party cookies are blocked. GA cookies, if permitted by the browser, use the `rewire_bench` prefix on `rewire-it.web.app`. Withdrawal removes the local ID, tells the tag to disable collection and deny consent, clears its cookies, then removes the frame after acknowledgement (or a one-second fallback). It cannot retract events already sent.
+- Analytics is on by default, under the statistical-purposes exception that the Data (Use and Access) Act 2025 added to PECR (in force since 5 February 2026). That exception needs clear information and a simple, free opt-out, and the data must be used only for statistics on how the site is used. Before December 2026 the site was strict opt-in, and most visits were never counted.
+- On a first visit a notice says what is collected and offers **OK** and **Turn off analytics**. The frame loads at once; it does not wait for **OK**. Advertising consent stays denied and Google signals are disabled. Keep the property's Google signals and advertising links off, or the exception no longer applies.
+- **Turn off analytics**, Do Not Track and Global Privacy Control prevent loading. A host-local preference lasts 180 days, after which the notice is shown again. The footer's **Analytics preferences** control opts out or back in; storage changes propagate between tabs.
+- Visitors from the EU are covered by their own ePrivacy rules, which have no such exception. The site does not currently treat them differently.
+- While analytics is on, the site stores a random pseudonymous client ID in host-local storage. The frame receives this ID so page views can be associated when third-party cookies are blocked. GA cookies, if permitted by the browser, use the `rewire_bench` prefix on `rewire-it.web.app`. Withdrawal removes the local ID, tells the tag to disable collection and deny consent, clears its cookies, then removes the frame after acknowledgement (or a one-second fallback). It cannot retract events already sent.
 - Contribution, authentication, API, unknown and legacy redirect routes do not mount analytics or show a consent prompt. Links into `/contribute/` perform document navigation. Contribution responses retain `no-store`, `no-referrer` and `noindex` headers.
 - URLs sent to GA contain the public origin and pathname only. Queries, fragments and internal contribution referrers are omitted. External referrers are reduced to their origin. Public page titles are included; no form values, private records or search terms are sent.
 
@@ -36,8 +38,8 @@ Automated tests cover consent expiry, browser privacy signals, production-origin
 
 Before reporting real traffic as verified, complete a browser and GA property check:
 
-1. Open a clean browser session on the live benchmark site. Before consent and after declining, confirm no requests to Google Analytics or Tag Manager.
-2. Allow analytics; confirm one `page_view` for the initial page and one for a different model/benchmark page. Inspect `page_location` and `page_referrer` for the absence of queries/fragments. Filter changes on the same page must not emit a new view.
+1. Open a clean browser session on the live benchmark site. Confirm the notice appears and analytics loads. After **Turn off analytics**, reload and confirm no requests to Google Analytics or Tag Manager.
+2. With analytics on, confirm one `page_view` for the initial page and one for a different model/benchmark page. Inspect `page_location` and `page_referrer` for the absence of queries/fragments. Filter changes on the same page must not emit a new view.
 3. Enter `/contribute/`, including an email-link callback, and confirm no tracking frame or Google analytics requests. Return to a public page and confirm that the contribution URL is not its reported referrer.
 4. Withdraw consent, reload, then test another tab. Confirm no new Google requests and no benchmark client ID in local storage or benchmark-prefixed GA cookies on the frame origin.
 5. In the existing GA property, check Realtime or DebugView for the public visit and hostname. Do not send fabricated Measurement Protocol hits to stand in for this check.

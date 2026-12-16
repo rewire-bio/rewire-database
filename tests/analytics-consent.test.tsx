@@ -78,7 +78,7 @@ afterEach(() => {
   vi.useRealTimers(); vi.unstubAllGlobals();
 });
 
-describe("analytics consent and React navigation", () => {
+describe("analytics opt-out and React navigation", () => {
   it("places the preferences control in the footer's legal row", () => {
     act(() => { rendered = create(createElement(Footer)); });
     const button = rendered!.root.findAllByType("button").find(button => button.props.children === "Analytics preferences")!;
@@ -87,10 +87,12 @@ describe("analytics consent and React navigation", () => {
     expect(ancestors).toContain("div.legal");
     expect(ancestors.at(-1)).toBe("footer.foot");
   });
-  it("makes no frame or client ID before consent, then passes only public page data", () => {
+  it("counts a first visit, shows the notice, and passes only public page data", () => {
     mount();
-    expect(iframe()).toHaveLength(0); expect(storage.has(CLIENT_KEY)).toBe(false);
-    click("Allow analytics");
+    expect(rendered!.root.findAllByType("section")).toHaveLength(1);
+    expect(iframe()).toHaveLength(1);
+    click("OK");
+    expect(rendered!.root.findAllByType("section")).toHaveLength(0);
     expect(iframe()).toHaveLength(1);
     expect(iframe()[0].props.src).toBe(ANALYTICS_FRAME_ORIGIN + "/_analytics/");
     expect(iframe()[0].props.referrerPolicy).toBe("no-referrer");
@@ -102,7 +104,7 @@ describe("analytics consent and React navigation", () => {
     expect(storage.get(CLIENT_KEY)).toBe(payload.clientId);
   });
   it("tells the frame only whether the page is visible and focused, and stops after withdrawal", () => {
-    mount(); click("Allow analytics");
+    mount(); click("OK");
     const frame = frames.at(-1)!;
     act(() => iframe()[0].props.onLoad());
     expect(sent(frame, "rewire-foreground").at(-1)).toEqual([{ type: "rewire-foreground", foreground: true }, ANALYTICS_FRAME_ORIGIN]);
@@ -113,14 +115,14 @@ describe("analytics consent and React navigation", () => {
     (document as { visibilityState: string }).visibilityState = "hidden"; emit("document:visibilitychange", {});
     expect(sent(frame, "rewire-foreground").at(-1)![0].foreground).toBe(false);
     const before = sent(frame, "rewire-foreground").length;
-    click("Analytics preferences"); click("No thanks");
+    click("Analytics preferences"); click("Turn off analytics");
     emit("focus", {}); emit("document:visibilitychange", {});
     expect(sent(frame, "rewire-foreground")).toHaveLength(before);
   });
   it("sends withdrawal before teardown, deletes identity and waits for a trusted acknowledgement", () => {
-    mount(); click("Allow analytics");
+    mount(); click("OK");
     const frame = frames.at(-1)!;
-    click("Analytics preferences"); click("No thanks");
+    click("Analytics preferences"); click("Turn off analytics");
     expect(frame.contentWindow.postMessage).toHaveBeenCalledWith({ type: "rewire-stop" }, ANALYTICS_FRAME_ORIGIN);
     expect(storage.has(CLIENT_KEY)).toBe(false);
     expect(iframe()).toHaveLength(1);
@@ -130,12 +132,12 @@ describe("analytics consent and React navigation", () => {
     expect(iframe()).toHaveLength(0);
   });
   it("tears down on timeout when a blocked frame cannot acknowledge", () => {
-    mount(); click("Allow analytics"); click("Analytics preferences"); click("No thanks");
+    mount(); click("OK"); click("Analytics preferences"); click("Turn off analytics");
     act(() => { vi.advanceTimersByTime(1000); });
     expect(iframe()).toHaveLength(0);
   });
   it("replaces a stopped frame when another tab denies and immediately grants again", () => {
-    mount(); click("Allow analytics"); const oldFrame = frames.at(-1)!;
+    mount(); click("OK"); const oldFrame = frames.at(-1)!;
     emit("storage", { key: CONSENT_KEY, newValue: stored("denied") });
     emit("storage", { key: CONSENT_KEY, newValue: stored("granted") });
     expect(frames.at(-1)).not.toBe(oldFrame);
@@ -143,20 +145,25 @@ describe("analytics consent and React navigation", () => {
     expect(iframe()).toHaveLength(1);
   });
   it("remounts after BFCache and does not reuse an identity withdrawn while cached", () => {
-    mount(); click("Allow analytics"); const oldId = storage.get(CLIENT_KEY); const oldFrame = frames.at(-1);
+    mount(); click("OK"); const oldId = storage.get(CLIENT_KEY); const oldFrame = frames.at(-1);
     emit("pageshow", { persisted: true });
     expect(frames.at(-1)).not.toBe(oldFrame);
     storage.set(CONSENT_KEY, stored("denied")); storage.delete(CLIENT_KEY);
     emit("pageshow", { persisted: true });
     expect(iframe()).toHaveLength(0);
-    click("Analytics preferences"); click("Allow analytics");
+    click("Analytics preferences"); click("Turn on analytics");
     expect(storage.get(CLIENT_KEY)).not.toBe(oldId);
   });
   it("removes analytics on private navigation even with previous consent", () => {
-    mount(); click("Allow analytics");
+    mount(); click("OK");
     navigation.path = "/contribute/"; location.pathname = navigation.path;
     act(() => rendered!.update(createElement(SiteAnalytics)));
     expect(rendered!.toJSON()).toBeNull();
+  });
+  it("makes no frame or client ID after an opt-out, including on later visits", () => {
+    storage.set(CONSENT_KEY, stored("denied")); mount();
+    expect(iframe()).toHaveLength(0); expect(storage.has(CLIENT_KEY)).toBe(false);
+    expect(rendered!.root.findAllByType("section")).toHaveLength(0);
   });
   it("does not mount on the contribution landing page, preview hosts, or under browser privacy signals", () => {
     storage.set(CONSENT_KEY, stored("granted"));

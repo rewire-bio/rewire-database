@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { ANALYTICS_ORIGIN, ANALYTICS_FRAME_ORIGIN, CLIENT_KEY, CONSENT_KEY, Consent, isPublicAnalyticsPath, privacySignal, publicPage, publicReferrer, readConsent } from "@/lib/analytics/privacy";
-import styles from "./SiteAnalytics.module.css";
 
 const measurementId = process.env.NEXT_PUBLIC_GA_ID || "";
 const configured = process.env.NODE_ENV === "production" && /^G-[A-Z0-9]+$/.test(measurementId);
@@ -12,7 +11,6 @@ export default function SiteAnalytics() {
   const pathname = usePathname() || "/";
   const [ready, setReady] = useState(false);
   const [choice, setChoice] = useState<Consent | null>(null);
-  const [preferences, setPreferences] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [frameKey, setFrameKey] = useState(0);
@@ -38,13 +36,13 @@ export default function SiteAnalytics() {
     try {
       const saved = readConsent(localStorage.getItem(CONSENT_KEY));
       setChoice(saved);
-      if (saved !== "granted") localStorage.removeItem(CLIENT_KEY);
+      if (saved === "denied") localStorage.removeItem(CLIENT_KEY);
     } catch { /* No persistence when storage is unavailable. */ }
     setReady(true);
     const changed = (event: StorageEvent) => {
       if (event.key === CONSENT_KEY || event.key === null) {
         const next = readConsent(event.newValue);
-        if (next !== "granted") stop();
+        if (next === "denied") stop();
         else {
           clearTimeout(stopTimer.current);
           setStopping(false);
@@ -69,7 +67,7 @@ export default function SiteAnalytics() {
       try {
         const saved = readConsent(localStorage.getItem(CONSENT_KEY));
         setChoice(saved);
-        if (saved !== "granted") localStorage.removeItem(CLIENT_KEY);
+        if (saved === "denied") localStorage.removeItem(CLIENT_KEY);
       } catch { setChoice(null); }
       setFrameKey(key => key + 1);
     };
@@ -84,7 +82,10 @@ export default function SiteAnalytics() {
     };
   }, []);
 
-  const active = ready && publicPath && choice === "granted" && !blocked;
+  // Analytics is always on (Tim, 16 Dec 2026): there is no notice or opt-out control. Browser
+  // privacy signals (Do Not Track, Global Privacy Control) and a "No thanks" saved under the old
+  // opt-in banner, until it expires, still keep it off.
+  const active = ready && publicPath && choice !== "denied" && !blocked;
   function sendPage() {
     if (!active || stopping) return;
     const page = publicPage(window.location, document.title);
@@ -127,39 +128,6 @@ export default function SiteAnalytics() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, pathname, stopping]);
 
-  function choose(value: Consent) {
-    if (value === "denied") stop();
-    else {
-      clearTimeout(stopTimer.current);
-      setStopping(false);
-      setFrameKey(key => key + 1);
-    }
-    setChoice(value);
-    setPreferences(false);
-    try { localStorage.setItem(CONSENT_KEY, JSON.stringify({ choice: value, at: Date.now() })); } catch { /* Session-only choice. */ }
-  }
-
   if (!ready || !publicPath) return null;
-  return (
-    <>
-      <span className={styles.preferences}>
-        <button type="button" onClick={() => setPreferences(!preferences)} aria-expanded={preferences || (!choice && !blocked)} aria-controls="analytics-preferences">
-          Analytics preferences
-        </button>
-      </span>
-      {(preferences || (!choice && !blocked)) && (
-        <section id="analytics-preferences" className={styles.notice} aria-label="Analytics preferences">
-          <p>With your permission, Google Analytics counts visits to public pages. Search terms, URL parameters and contribution pages are excluded. <a href="https://policies.google.com/privacy" target="_blank" rel="noreferrer">Google privacy policy</a></p>
-          {blocked ? <p>Your browser’s privacy preference has disabled analytics.</p> : (
-            <div className={styles.actions}>
-              <button type="button" onClick={() => choose("granted")}>Allow analytics</button>
-              <button type="button" onClick={() => choose("denied")}>No thanks</button>
-            </div>
-          )}
-          {preferences && <button type="button" onClick={() => setPreferences(false)}>Close preferences</button>}
-        </section>
-      )}
-      {(active || stopping) && <iframe key={frameKey} ref={frame} src={`${ANALYTICS_FRAME_ORIGIN}/_analytics/`} title="Consented analytics" hidden aria-hidden="true" tabIndex={-1} sandbox="allow-scripts allow-same-origin" referrerPolicy="no-referrer" onLoad={sendPage} />}
-    </>
-  );
+  return (active || stopping) ? <iframe key={frameKey} ref={frame} src={`${ANALYTICS_FRAME_ORIGIN}/_analytics/`} title="Site analytics" hidden aria-hidden="true" tabIndex={-1} sandbox="allow-scripts allow-same-origin" referrerPolicy="no-referrer" onLoad={sendPage} /> : null;
 }

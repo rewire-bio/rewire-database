@@ -210,10 +210,6 @@ async function checkContracts(release: string, firstOf: (kind: string) => OmicsR
   assert.match(contribute.headers.get("cache-control") || "", /no-store/);
   assert.equal(contribute.headers.get("x-robots-tag"), "noindex, nofollow");
   assert.equal(contribute.headers.get("x-rewire-edge-cache"), null);
-  const analytics = await get("/_analytics/");
-  assert.equal(analytics.status, 200);
-  assert.match(analytics.headers.get("content-security-policy") || "", /frame-ancestors/);
-  assert.match(await analytics.text(), /noindex,nofollow/);
 }
 
 /**

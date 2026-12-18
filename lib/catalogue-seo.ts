@@ -22,9 +22,24 @@ const object = (value: unknown): Record<string, unknown> =>
     ? (value as Record<string, unknown>)
     : {};
 
-/** Supporting assertions and use-case record stubs remain readable and crawlable but are not search landing pages. */
+/** Record kinds that are search landing pages: the models and tools people search for by
+ * name, and the benchmarks, tasks and datasets they are compared on. Only these go in the
+ * sitemap and carry index. Every other record (single results and evaluations, model
+ * configurations, sources, protocols, dataset subsets, baselines, evaluators, claims and
+ * use-case stubs) is a thin page reached from these: it stays crawlable with noindex, follow,
+ * and keeps its self-canonical, since none of them duplicates another page. */
+export const INDEXABLE_RECORD_KINDS: ReadonlySet<OmicsRecord["kind"]> = new Set([
+  "model",
+  "method",
+  "pipeline",
+  "service",
+  "benchmark",
+  "task",
+  "dataset",
+]);
+
 export function recordIsIndexable(record: Pick<OmicsRecord, "kind">): boolean {
-  return record.kind !== "claim" && record.kind !== "use_case";
+  return INDEXABLE_RECORD_KINDS.has(record.kind);
 }
 
 /** Presentation only: use recorded fields and explicit links, never inferred model aliases.

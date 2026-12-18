@@ -36,6 +36,13 @@ describe("chunked sitemap", () => {
       expect(entry.lastModified).toBe(releaseDate);
     }
   });
+  it("lists only landing pages, never single results, evaluations, configurations or sources", () => {
+    const kinds = new Set(sitemapEntries().flatMap(({ path }) => /^\/database\/([^/]+)\//.exec(path)?.[1] ?? []));
+    for (const thin of ["result", "evaluation", "configuration", "source", "protocol", "dataset_subset", "baseline", "evaluator", "claim", "use_case"])
+      expect(kinds.has(thin), thin).toBe(false);
+    expect(kinds.has("model")).toBe(true);
+    expect(kinds.has("benchmark")).toBe(true);
+  });
   it("has no file past the last chunk and escapes XML", () => {
     expect(sitemapChunkXml([{ path: "/" }], 1)).toBeNull();
     expect(sitemapChunkXml([{ path: "/" }], -1)).toBeNull();

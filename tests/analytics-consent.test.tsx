@@ -45,7 +45,14 @@ beforeEach(() => {
   navigation.path = "/";
   listeners = new Map(); storage = new Map(); scripts = [];
   location = { origin: ANALYTICS_ORIGIN, pathname: "/", href: ANALYTICS_ORIGIN + "/" };
-  win = { location };
+  win = {
+    location,
+    addEventListener: (name: string, fn: (event: any) => void) => {
+      if (!listeners.has("window:" + name)) listeners.set("window:" + name, new Set());
+      listeners.get("window:" + name)!.add(fn);
+    },
+    removeEventListener: (name: string, fn: (event: any) => void) => listeners.get("window:" + name)?.delete(fn),
+  };
   vi.stubGlobal("window", win);
   vi.stubGlobal("localStorage", { getItem: (key: string) => storage.get(key) || null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) });
   vi.stubGlobal("navigator", {});
@@ -84,6 +91,8 @@ describe("always-on analytics on the page", () => {
     expect(scripts).toHaveLength(0);
     act(() => { vi.advanceTimersByTime(1); });
     expect(scripts.map(s => s.src)).toEqual(["https://www.googletagmanager.com/gtag/js?id=" + ID]);
+    expect(events("human_visit")).toHaveLength(0);
+    emit("window:mousemove", {});
     expect(events("human_visit")).toHaveLength(1);
   });
   it("sends interaction events and pauses collection on private routes", () => {
@@ -92,7 +101,7 @@ describe("always-on analytics on the page", () => {
     expect(events("ui_click").at(-1)[2]).toMatchObject({ ui_label: "Compare models", send_to: ID });
     emit("click", { target: null });
     emit("change", { target: { tagName: "TEXTAREA", closest: () => null } });
-    expect(events()).toHaveLength(2);
+    expect(events()).toHaveLength(1);
     navigation.path = "/contribute/";
     act(() => rendered!.update(createElement(SiteAnalytics)));
     expect(win["ga-disable-" + ID]).toBe(true);

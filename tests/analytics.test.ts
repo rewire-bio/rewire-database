@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isPublicAnalyticsPath, privacySignal, readConsent } from "../lib/analytics/privacy";
-import { interactionEvent, loadAnalytics } from "../components/SiteAnalytics";
+import { HUMAN_FALLBACK_MS, HUMAN_SIGNALS, interactionEvent, loadAnalytics, sendHumanVisit } from "../components/SiteAnalytics";
 
 type Fake = {
   tagName: string; type?: string; name?: string; id?: string; value?: string; checked?: boolean;
@@ -51,23 +51,61 @@ describe("which pages are measured", () => {
 });
 
 describe("loading Google's tag on the page", () => {
-  it("configures GA once, sends human_visit and adds the script", () => {
+  it("configures GA once and adds the script", () => {
     const scripts: any[] = [];
     const doc = { createElement: () => ({}), head: { appendChild: (script: unknown) => scripts.push(script) } } as unknown as Document;
-    const win: any = {};
+    const win: any = { addEventListener: vi.fn(), removeEventListener: vi.fn() };
     loadAnalytics(win, doc, "G-P0CLMZMKF8");
     loadAnalytics(win, doc, "G-P0CLMZMKF8");
     const rows = win.dataLayer.map((args: IArguments) => Array.from(args));
-    expect(rows.map((row: unknown[]) => row[0])).toEqual(["js", "config", "event"]);
+    expect(rows.map((row: unknown[]) => row[0])).toEqual(["js", "config"]);
     expect(rows[1]).toEqual(["config", "G-P0CLMZMKF8", { allow_google_signals: false, allow_ad_personalization_signals: false }]);
-    expect(rows[2]).toEqual(["event", "human_visit", { send_to: "G-P0CLMZMKF8" }]);
     expect(scripts).toEqual([{ async: true, src: "https://www.googletagmanager.com/gtag/js?id=G-P0CLMZMKF8" }]);
+    expect(win.addEventListener).toHaveBeenCalledTimes(HUMAN_SIGNALS.length);
   });
   it("keeps an existing dataLayer", () => {
     const doc = { createElement: () => ({}), head: { appendChild: () => undefined } } as unknown as Document;
-    const win: any = { dataLayer: ["earlier"] };
+    const win: any = { dataLayer: ["earlier"], addEventListener: vi.fn(), removeEventListener: vi.fn() };
     loadAnalytics(win, doc, "G-P0CLMZMKF8");
     expect(win.dataLayer[0]).toBe("earlier");
+  });
+});
+
+describe("human_visit", () => {
+  function fakeWindow() {
+    const listeners = new Map<string, () => void>();
+    const gtag = vi.fn();
+    const win = {
+      gtag,
+      addEventListener: (name: string, fn: () => void) => listeners.set(name, fn),
+      removeEventListener: (name: string) => listeners.delete(name),
+    } as any;
+    return { win, gtag, listeners };
+  }
+  it("is sent once, on the first mouse move, click, scroll or key press", () => {
+    vi.useFakeTimers();
+    for (const signal of HUMAN_SIGNALS) {
+      const { win, gtag, listeners } = fakeWindow();
+      sendHumanVisit(win, "G-P0CLMZMKF8");
+      expect(gtag).not.toHaveBeenCalled();
+      listeners.get(signal)!();
+      expect(gtag).toHaveBeenCalledWith("event", "human_visit", { send_to: "G-P0CLMZMKF8" });
+      expect(listeners.size).toBe(0);
+      vi.advanceTimersByTime(HUMAN_FALLBACK_MS);
+      expect(gtag).toHaveBeenCalledTimes(1);
+    }
+    vi.useRealTimers();
+  });
+  it("is sent after the fallback when the visitor does nothing", () => {
+    vi.useFakeTimers();
+    const { win, gtag, listeners } = fakeWindow();
+    sendHumanVisit(win, "G-P0CLMZMKF8");
+    vi.advanceTimersByTime(HUMAN_FALLBACK_MS - 1);
+    expect(gtag).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(gtag).toHaveBeenCalledTimes(1);
+    expect(listeners.size).toBe(0);
+    vi.useRealTimers();
   });
 });
 

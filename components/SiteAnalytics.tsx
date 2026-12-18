@@ -10,7 +10,28 @@ const configured = process.env.NODE_ENV === "production" && /^G-[A-Z0-9]+$/.test
 
 type AnalyticsWindow = Window & { dataLayer?: unknown[]; gtag?: (...args: unknown[]) => void } & Record<string, unknown>;
 
-/** Loads Google's tag on this page, configures it and sends human_visit. Runs once per page load. */
+export const HUMAN_SIGNALS = ["mousemove", "pointerdown", "click", "scroll", "wheel", "keydown", "touchstart"];
+export const HUMAN_FALLBACK_MS = 2000;
+
+/**
+ * Sends human_visit (a GA key event) on the first mouse move, click, scroll or key press, or after
+ * HUMAN_FALLBACK_MS with none (Tim, 18 Dec 2026). Crawlers that load a page and wait 0.5 s without
+ * moving send nothing unless they stay for the fallback.
+ */
+export function sendHumanVisit(win: Pick<Window, "addEventListener" | "removeEventListener"> & { gtag?: (...args: unknown[]) => void }, id: string) {
+  let sent = false;
+  const send = () => {
+    if (sent) return;
+    sent = true;
+    clearTimeout(timer);
+    for (const name of HUMAN_SIGNALS) win.removeEventListener(name, send, true);
+    win.gtag?.("event", "human_visit", { send_to: id });
+  };
+  for (const name of HUMAN_SIGNALS) win.addEventListener(name, send, { capture: true, passive: true });
+  const timer = setTimeout(send, HUMAN_FALLBACK_MS);
+}
+
+/** Loads Google's tag on this page, configures it and arranges human_visit. Runs once per page load. */
 export function loadAnalytics(win: AnalyticsWindow, doc: Document, id: string) {
   if (win.gtag) return;
   win.dataLayer = win.dataLayer || [];
@@ -19,9 +40,7 @@ export function loadAnalytics(win: AnalyticsWindow, doc: Document, id: string) {
   win.gtag = function gtag() { win.dataLayer!.push(arguments); };
   win.gtag("js", new Date());
   win.gtag("config", id, { allow_google_signals: false, allow_ad_personalization_signals: false });
-  // GA loads only after the page has been visible for HUMAN_DELAY_MS, so this event marks a visitor
-  // who stayed. It is a GA key event, so every session that reaches GA counts as engaged.
-  win.gtag("event", "human_visit", { send_to: id });
+  sendHumanVisit(win, id);
   const script = doc.createElement("script");
   script.async = true;
   script.src = "https://www.googletagmanager.com/gtag/js?id=" + id;

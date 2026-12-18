@@ -6,6 +6,7 @@ import { ANALYTICS_FRAME_ORIGIN, ANALYTICS_ORIGIN, CLIENT_KEY, CONSENT_KEY } fro
 const navigation = vi.hoisted(() => ({ path: "/" }));
 vi.mock("next/navigation", () => ({ usePathname: () => navigation.path }));
 let SiteAnalytics: typeof import("../components/SiteAnalytics").default;
+let HUMAN_DELAY_MS = 0;
 let Footer: typeof import("../components/Footer").default;
 let rendered: ReactTestRenderer | undefined;
 let listeners: Map<string, Set<(event: any) => void>>;
@@ -29,6 +30,7 @@ function mount() {
       },
     });
   });
+  act(() => { vi.advanceTimersByTime(HUMAN_DELAY_MS); });
 }
 beforeAll(async () => {
   // Renderer and React are already loaded in test mode; only the site config
@@ -36,7 +38,7 @@ beforeAll(async () => {
   await import("react/jsx-dev-runtime");
   vi.stubEnv("NODE_ENV", "production");
   vi.stubEnv("NEXT_PUBLIC_GA_ID", "G-P0CLMZMKF8");
-  SiteAnalytics = (await import("../components/SiteAnalytics")).default;
+  ({ default: SiteAnalytics, HUMAN_DELAY_MS } = await import("../components/SiteAnalytics"));
   Footer = (await import("../components/Footer")).default;
   vi.stubEnv("NODE_ENV", "test");
 });
@@ -81,6 +83,19 @@ describe("always-on analytics and React navigation", () => {
     act(() => rendered!.unmount());
     act(() => { rendered = create(createElement(Footer)); });
     expect(rendered!.root.findAllByType("button").map(button => button.props.children)).not.toContain("Analytics preferences");
+  });
+  it("loads nothing until the page has been visible for the human delay", () => {
+    (document as { visibilityState: string }).visibilityState = "hidden";
+    act(() => {
+      rendered = create(createElement(SiteAnalytics), { createNodeMock: () => ({ contentWindow: { postMessage: vi.fn() } }) });
+    });
+    act(() => { vi.advanceTimersByTime(5000); });
+    expect(iframe()).toHaveLength(0);
+    (document as { visibilityState: string }).visibilityState = "visible"; emit("document:visibilitychange", {});
+    act(() => { vi.advanceTimersByTime(HUMAN_DELAY_MS - 1); });
+    expect(iframe()).toHaveLength(0);
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(iframe()).toHaveLength(1);
   });
   it("counts a first visit and passes only public page data", () => {
     mount();

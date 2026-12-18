@@ -88,6 +88,8 @@
       script.referrerPolicy = "no-referrer";
       script.src = "https://www.googletagmanager.com/gtag/js?id=" + id;
       document.head.appendChild(script);
+      // The parent sends the first page only after the visitor has stayed 0.5 s; this key event marks the session engaged.
+      gtag("event", "human_visit", { send_to: id });
     } else {
       flush();
       gtag("set", page);

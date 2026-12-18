@@ -22,6 +22,7 @@ The `scroll` events in reports are not real scrolling. Enhanced measurement's sc
 
 ## Always-on analytics and private workflows
 
+- Bot screening (18 December 2026): the frame is created only after the page has been visible for 0.5 s in one stretch, so bots that load a page and leave are never counted. The frame sends one `human_visit` event when GA first loads; it is a GA key event, so every session that reaches GA counts as engaged. The blog and landing page do the same.
 - Analytics is always on for public pages, with no notice and no opt-out control (Tim's decision, 16 December 2026). Before December 2026 the site was strict opt-in and most visits were never counted.
 - Legal position, recorded so it is not lost: the PECR statistical-purposes exception added by the Data (Use and Access) Act 2025 (in force since 5 February 2026) requires clear information and a simple, free opt-out. Without them that exception does not apply, so these cookies need consent under PECR. EU visitors are covered by their own ePrivacy rules. Adding the notice back is the change in rewire-database PR #293's first commit.
 - Do Not Track and Global Privacy Control still prevent loading, and so does a **No thanks** saved under the old opt-in banner until it expires (180 days). Advertising consent stays denied and Google signals are disabled.

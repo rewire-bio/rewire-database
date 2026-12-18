@@ -40,7 +40,7 @@ describe("consented public analytics", () => {
     expect(records.filter(record => !isPublicAnalyticsPath(`/database/${record.kind}/${record.id}/`))).toEqual([]);
     const frame = analyticsFrame();
     frame.post("/database/dataset_subset/example/");
-    expect(frame.commands().filter(row => row[0] === "event")).toHaveLength(1);
+    expect(frame.commands().filter(row => row[0] === "event" && row[1] === "page_view")).toHaveLength(1);
   });
   it("does not load or send anything without an explicit message from the consented parent", () => {
     const frame = analyticsFrame();
@@ -64,14 +64,14 @@ describe("consented public analytics", () => {
     expect(frame.commands().at(-1)).toEqual(["consent", "update", { analytics_storage: "denied", ad_storage: "denied", ad_user_data: "denied", ad_personalization: "denied" }]);
     expect(frame.replies).toEqual([[{ type: "rewire-stopped" }, ANALYTICS_ORIGIN]]);
     frame.post("/evidence/");
-    expect(frame.commands().filter(row => row[0] === "event")).toHaveLength(1);
+    expect(frame.commands().filter(row => row[0] === "event" && row[1] === "page_view")).toHaveLength(1);
   });
   it("cannot start collecting after a withdrawal that arrives before its first page", () => {
     const frame = analyticsFrame();
     frame.post("/", { data: { type: "rewire-stop" } });
     frame.post("/");
     expect(frame.scripts).toHaveLength(0);
-    expect(frame.commands().filter(row => row[0] === "event")).toHaveLength(0);
+    expect(frame.commands().filter(row => row[0] === "event" && row[1] === "page_view")).toHaveLength(0);
   });
   it("refuses contribution, callback, API, unknown and legacy pages", () => {
     const frame = analyticsFrame();
@@ -86,7 +86,7 @@ describe("consented public analytics", () => {
     frame.post("/?q=private-sequence#email");
     frame.post("/?q=another-private-sequence");
     frame.post("/database/model/esm-2/?return_to=private#auth");
-    const events = frame.commands().filter(row => row[0] === "event");
+    const events = frame.commands().filter(row => row[0] === "event" && row[1] === "page_view");
     expect(events).toHaveLength(2);
     expect(events[0][2]).toMatchObject({ page_location: ANALYTICS_ORIGIN + "/", page_referrer: "https://example.org/" });
     expect(events[1][2]).toMatchObject({ page_location: ANALYTICS_ORIGIN + "/database/model/esm-2/", page_referrer: ANALYTICS_ORIGIN + "/" });
@@ -97,16 +97,21 @@ describe("consented public analytics", () => {
     expect(frame.commands()[0]).toEqual(["consent", "default", { analytics_storage: "denied", ad_storage: "denied", ad_user_data: "denied", ad_personalization: "denied" }]);
     expect(frame.scripts[0]).toMatchObject({ referrerPolicy: "no-referrer", src: "https://www.googletagmanager.com/gtag/js?id=G-P0CLMZMKF8" });
   });
+  it("sends one human_visit key event when GA first loads", () => {
+    const frame = analyticsFrame();
+    frame.post("/"); frame.post("/evidence/");
+    expect(frame.commands().filter(row => row[0] === "event" && row[1] === "human_visit")).toEqual([["event", "human_visit", { send_to: "G-P0CLMZMKF8" }]]);
+  });
   it("counts returning to a page and cannot switch measurement IDs mid-session", () => {
     const frame = analyticsFrame();
     frame.post("/"); frame.post("/evidence/"); frame.post("/");
     frame.post("/evidence/", { data: { type: "rewire-public-page", measurementId: "G-OTHER", clientId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", page: { location: ANALYTICS_ORIGIN + "/evidence/", title: "Evidence" } } });
-    expect(frame.commands().filter(row => row[0] === "event")).toHaveLength(3);
+    expect(frame.commands().filter(row => row[0] === "event" && row[1] === "page_view")).toHaveLength(3);
   });
   it("uses a blank referrer after a contribution visit", () => {
     const frame = analyticsFrame();
     frame.post("/", { data: { type: "rewire-public-page", measurementId: "G-P0CLMZMKF8", clientId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", page: { location: ANALYTICS_ORIGIN + "/", title: "Database" }, referrer: ANALYTICS_ORIGIN + "/contribute/?email=private" } });
-    expect(frame.commands().find(row => row[0] === "event")?.[2]).toMatchObject({ page_referrer: "" });
+    expect(frame.commands().find(row => row[0] === "event" && row[1] === "page_view")?.[2]).toMatchObject({ page_referrer: "" });
   });
   it("times foreground engagement reported by the parent and sends it for the page it belongs to", () => {
     const frame = analyticsFrame();

@@ -25,18 +25,7 @@ const nextConfig = {
   async headers() {
     return [
       { source: "/contribute/:path*", headers: privateHeaders },
-      {
-        source: "/_analytics/:path*",
-        headers: [
-          { key: "Content-Security-Policy", value: "frame-ancestors https://benchmarks.rewire.it https://benchmarks.rewirebio.io" },
-          ...privateHeaders,
-        ],
-      },
     ];
-  },
-  async rewrites() {
-    // Static hosting served this directory index; the Node server needs the file named.
-    return { beforeFiles: [{ source: "/_analytics/", destination: "/_analytics/index.html" }] };
   },
   webpack(config) {
     // shared/omics modules use NodeNext .js specifiers; resolve their TS

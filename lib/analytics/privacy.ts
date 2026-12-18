@@ -1,33 +1,13 @@
 export const ANALYTICS_ORIGIN = "https://benchmarks.rewirebio.io";
-// Existing Firebase Hosting alias for this site; a separate browser origin
-// prevents Google's script from inspecting the parent URL, DOM or history.
-export const ANALYTICS_FRAME_ORIGIN = "https://rewire-it.web.app";
 export const CONSENT_KEY = "rewire-benchmarks-analytics-v1";
-export const CLIENT_KEY = "rewire-benchmarks-analytics-client-v1";
 const CONSENT_LIFETIME = 180 * 24 * 60 * 60 * 1000;
 
+/**
+ * Every page is measured except contribution, sign-in callback, API and agent endpoints, and
+ * download routes. Those may carry email-link codes, tokens or contributor data in the URL.
+ */
 export function isPublicAnalyticsPath(pathname: string) {
-  return /^\/(?:$|(?:evidence|audits)\/?$|runs\/mfass-v[12]\/?$|database\/[a-z_-]+\/[a-z0-9-]+\/?$)/.test(pathname);
-}
-
-export function publicPage(location: Pick<Location, "origin" | "pathname">, title: string) {
-  if (location.origin !== ANALYTICS_ORIGIN || !isPublicAnalyticsPath(location.pathname)) return null;
-  return {
-    location: ANALYTICS_ORIGIN + location.pathname,
-    title: title.replace(/[\r\n\t]/g, " ").slice(0, 180),
-  };
-}
-
-/** External referrers are reduced to their origin. Private internal paths are omitted. */
-export function publicReferrer(value: string) {
-  try {
-    const url = new URL(value);
-    if (!/^https?:$/.test(url.protocol)) return "";
-    if (url.origin === ANALYTICS_ORIGIN) {
-      return isPublicAnalyticsPath(url.pathname) ? url.origin + url.pathname : "";
-    }
-    return url.origin + "/";
-  } catch { return ""; }
+  return !/^\/(?:contribute|auth|api|mcp|omics|benchmark-literature|__)(?:\/|$)/.test(pathname);
 }
 
 export type Consent = "granted" | "denied";

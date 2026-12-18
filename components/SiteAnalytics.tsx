@@ -1,97 +1,92 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
-import { ANALYTICS_ORIGIN, ANALYTICS_FRAME_ORIGIN, CLIENT_KEY, CONSENT_KEY, Consent, isPublicAnalyticsPath, privacySignal, publicPage, publicReferrer, readConsent } from "@/lib/analytics/privacy";
+import { ANALYTICS_ORIGIN, CONSENT_KEY, Consent, isPublicAnalyticsPath, privacySignal, readConsent } from "@/lib/analytics/privacy";
 
 const measurementId = process.env.NEXT_PUBLIC_GA_ID || "";
 export const HUMAN_DELAY_MS = 500;
 const configured = process.env.NODE_ENV === "production" && /^G-[A-Z0-9]+$/.test(measurementId);
 
+type AnalyticsWindow = Window & { dataLayer?: unknown[]; gtag?: (...args: unknown[]) => void } & Record<string, unknown>;
+
+/** Loads Google's tag on this page, configures it and sends human_visit. Runs once per page load. */
+export function loadAnalytics(win: AnalyticsWindow, doc: Document, id: string) {
+  if (win.gtag) return;
+  win.dataLayer = win.dataLayer || [];
+  // gtag needs the arguments object itself, not an array.
+  // eslint-disable-next-line prefer-rest-params
+  win.gtag = function gtag() { win.dataLayer!.push(arguments); };
+  win.gtag("js", new Date());
+  win.gtag("config", id, { allow_google_signals: false, allow_ad_personalization_signals: false });
+  // GA loads only after the page has been visible for HUMAN_DELAY_MS, so this event marks a visitor
+  // who stayed. It is a GA key event, so every session that reaches GA counts as engaged.
+  win.gtag("event", "human_visit", { send_to: id });
+  const script = doc.createElement("script");
+  script.async = true;
+  script.src = "https://www.googletagmanager.com/gtag/js?id=" + id;
+  doc.head.appendChild(script);
+}
+
+const clip = (value: string | null | undefined) => (value || "").replace(/\s+/g, " ").trim().slice(0, 100);
+
+function section(element: Element) {
+  const labelled = element.closest("[aria-label]");
+  if (labelled && labelled !== element) return clip(labelled.getAttribute("aria-label"));
+  return clip(element.closest("section")?.querySelector("h1, h2, h3")?.textContent);
+}
+
+/**
+ * What visitors use on the page, beyond GA's own scroll, outbound-click, download and site-search
+ * events: ui_click for buttons, tabs, disclosures and links within the site, and ui_change for
+ * selects, checkboxes and radio buttons. Text typed into fields is never sent.
+ */
+export function interactionEvent(target: EventTarget | null, kind: "click" | "change"): [string, Record<string, string>] | null {
+  if (!target || typeof (target as Element).closest !== "function") return null;
+  const start = target as Element;
+  if (kind === "click") {
+    const element = start.closest("a[href], button, summary, [role=tab], [role=button]");
+    if (!element) return null;
+    const href = element.getAttribute("href");
+    let path = "";
+    if (href) {
+      const url = new URL(href, window.location.href);
+      if (url.origin !== window.location.origin) return null;
+      path = url.pathname;
+    }
+    const label = clip(element.getAttribute("aria-label") || element.textContent || element.getAttribute("title"));
+    return ["ui_click", { ui_type: element.getAttribute("role") || element.tagName.toLowerCase(), ui_label: label, ui_section: section(element), ...(path ? { link_path: path } : {}) }];
+  }
+  const control = start as HTMLInputElement | HTMLSelectElement;
+  const type = control.tagName === "SELECT" ? "select" : control.tagName === "INPUT" && ["checkbox", "radio"].includes(control.type) ? control.type : "";
+  if (!type) return null;
+  const label = clip(control.getAttribute("aria-label") || (control.id && document.querySelector(`label[for="${CSS.escape(control.id)}"]`)?.textContent) || control.closest("label")?.textContent || control.name);
+  const value = control.tagName === "SELECT"
+    ? clip((control as HTMLSelectElement).selectedOptions?.[0]?.textContent || control.value)
+    : (control as HTMLInputElement).checked ? "on" : "off";
+  return ["ui_change", { ui_type: type, ui_label: label, ui_value: value, ui_section: section(control) }];
+}
+
+// Analytics is always on (Tim, 16 Dec 2026): there is no notice or opt-out control. Browser privacy
+// signals (Do Not Track, Global Privacy Control) and a "No thanks" saved under the old opt-in banner,
+// until it expires, still keep it off. It loads only on public pages; contribution and other private
+// routes never load it, and if a visitor moves to one after it has loaded, collection is paused there.
 export default function SiteAnalytics() {
   const pathname = usePathname() || "/";
-  const [ready, setReady] = useState(false);
-  const [choice, setChoice] = useState<Consent | null>(null);
-  const [blocked, setBlocked] = useState(false);
-  const [stopping, setStopping] = useState(false);
-  const [frameKey, setFrameKey] = useState(0);
-  // GA loads only after the page has been visible for HUMAN_DELAY_MS in one stretch, so
-  // bots that load a page and leave are never counted. The frame's first event,
-  // human_visit, is a GA key event, so every session that reaches GA counts as engaged.
+  const [allowed, setAllowed] = useState(false);
   const [human, setHuman] = useState(false);
-  const frame = useRef<HTMLIFrameElement>(null);
-  const clientId = useRef<string>();
-  const stopTimer = useRef<ReturnType<typeof setTimeout>>();
   const publicPath = isPublicAnalyticsPath(pathname);
 
-  function stop() {
-    clientId.current = undefined;
-    try { localStorage.removeItem(CLIENT_KEY); } catch { /* Storage can be unavailable. */ }
-    if (!frame.current?.contentWindow) return;
-    setStopping(true);
-    frame.current.contentWindow.postMessage({ type: "rewire-stop" }, ANALYTICS_FRAME_ORIGIN);
-    // Tear down even if the frame or network is blocked; never wait indefinitely.
-    clearTimeout(stopTimer.current);
-    stopTimer.current = setTimeout(() => setStopping(false), 1000);
-  }
-
   useEffect(() => {
-    if (!configured || window.location.origin !== ANALYTICS_ORIGIN) return;
-    setBlocked(privacySignal(navigator));
-    try {
-      const saved = readConsent(localStorage.getItem(CONSENT_KEY));
-      setChoice(saved);
-      if (saved === "denied") localStorage.removeItem(CLIENT_KEY);
-    } catch { /* No persistence when storage is unavailable. */ }
-    setReady(true);
-    const changed = (event: StorageEvent) => {
-      if (event.key === CONSENT_KEY || event.key === null) {
-        const next = readConsent(event.newValue);
-        if (next === "denied") stop();
-        else {
-          clearTimeout(stopTimer.current);
-          setStopping(false);
-          setFrameKey(key => key + 1);
-        }
-        setChoice(next);
-      }
-    };
-    const stopped = (event: MessageEvent) => {
-      if (event.origin === ANALYTICS_FRAME_ORIGIN && event.source === frame.current?.contentWindow && event.data?.type === "rewire-stopped") {
-        clearTimeout(stopTimer.current);
-        setStopping(false);
-      }
-    };
-    const restored = (event: PageTransitionEvent) => {
-      if (!event.persisted) return;
-      // A BFCache-restored child was disabled on pagehide; always replace it.
-      clearTimeout(stopTimer.current);
-      setStopping(false);
-      setBlocked(privacySignal(navigator));
-      clientId.current = undefined;
-      try {
-        const saved = readConsent(localStorage.getItem(CONSENT_KEY));
-        setChoice(saved);
-        if (saved === "denied") localStorage.removeItem(CLIENT_KEY);
-      } catch { setChoice(null); }
-      setFrameKey(key => key + 1);
-    };
-    window.addEventListener("storage", changed);
-    window.addEventListener("message", stopped);
-    window.addEventListener("pageshow", restored);
-    return () => {
-      window.removeEventListener("storage", changed);
-      window.removeEventListener("message", stopped);
-      window.removeEventListener("pageshow", restored);
-      clearTimeout(stopTimer.current);
-    };
+    if (!configured || window.location.origin !== ANALYTICS_ORIGIN || privacySignal(navigator)) return;
+    let saved: Consent | null = null;
+    try { saved = readConsent(localStorage.getItem(CONSENT_KEY)); } catch { /* Storage can be unavailable. */ }
+    if (saved !== "denied") setAllowed(true);
   }, []);
 
-  // Analytics is always on (Tim, 16 Dec 2026): there is no notice or opt-out control. Browser
-  // privacy signals (Do Not Track, Global Privacy Control) and a "No thanks" saved under the old
-  // opt-in banner, until it expires, still keep it off.
+  // Bots that load a page and leave at once are never counted.
   useEffect(() => {
-    if (!ready || human) return;
+    if (!allowed || human) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const check = () => {
       clearTimeout(timer);
@@ -100,51 +95,32 @@ export default function SiteAnalytics() {
     document.addEventListener("visibilitychange", check);
     check();
     return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", check); };
-  }, [ready, human]);
+  }, [allowed, human]);
 
-  const active = ready && human && publicPath && choice !== "denied" && !blocked;
-  function sendPage() {
-    if (!active || stopping) return;
-    const page = publicPage(window.location, document.title);
-    if (!clientId.current) {
-      let stored = "";
-      try { stored = localStorage.getItem(CLIENT_KEY) || ""; } catch { /* Session-only identity. */ }
-      clientId.current = /^[a-f0-9-]{36}$/.test(stored) ? stored : crypto.randomUUID();
-      try { localStorage.setItem(CLIENT_KEY, clientId.current); } catch { /* Session-only identity. */ }
-    }
-    if (page) frame.current?.contentWindow?.postMessage({
-      type: "rewire-public-page", measurementId, clientId: clientId.current, page,
-      referrer: publicReferrer(document.referrer),
-    }, ANALYTICS_FRAME_ORIGIN);
-    reportForeground();
-  }
-  // The hidden frame never has focus, so Google's tag cannot time engagement itself. Tell it
-  // only whether this page is visible and focused; it times the visit and reports the total.
-  function reportForeground() {
-    if (!active || stopping || typeof document === "undefined") return;
-    frame.current?.contentWindow?.postMessage({
-      type: "rewire-foreground",
-      foreground: document.visibilityState === "visible" && document.hasFocus(),
-    }, ANALYTICS_FRAME_ORIGIN);
-  }
   useEffect(() => {
-    if (!active || stopping) return;
-    window.addEventListener("focus", reportForeground);
-    window.addEventListener("blur", reportForeground);
-    document.addEventListener("visibilitychange", reportForeground);
-    return () => {
-      window.removeEventListener("focus", reportForeground);
-      window.removeEventListener("blur", reportForeground);
-      document.removeEventListener("visibilitychange", reportForeground);
+    if (!allowed || !human) return;
+    const win = window as unknown as AnalyticsWindow;
+    if (!win.gtag && !publicPath) return;
+    win["ga-disable-" + measurementId] = !publicPath;
+    if (publicPath) loadAnalytics(win, document, measurementId);
+  }, [allowed, human, publicPath]);
+
+  useEffect(() => {
+    if (!allowed || !human) return;
+    const send = (kind: "click" | "change") => (event: Event) => {
+      const win = window as unknown as AnalyticsWindow;
+      if (!win.gtag || win["ga-disable-" + measurementId]) return;
+      try {
+        const found = interactionEvent(event.target, kind);
+        if (found) win.gtag("event", found[0], { ...found[1], send_to: measurementId });
+      } catch { /* Measurement never breaks the page. */ }
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, stopping, frameKey]);
-  useEffect(() => {
-    sendPage();
-    // Query and fragment changes deliberately do not create analytics events.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, pathname, stopping]);
+    const click = send("click");
+    const change = send("change");
+    document.addEventListener("click", click, true);
+    document.addEventListener("change", change, true);
+    return () => { document.removeEventListener("click", click, true); document.removeEventListener("change", change, true); };
+  }, [allowed, human]);
 
-  if (!ready || !publicPath) return null;
-  return (active || stopping) ? <iframe key={frameKey} ref={frame} src={`${ANALYTICS_FRAME_ORIGIN}/_analytics/`} title="Site analytics" hidden aria-hidden="true" tabIndex={-1} sandbox="allow-scripts allow-same-origin" referrerPolicy="no-referrer" onLoad={sendPage} /> : null;
+  return null;
 }

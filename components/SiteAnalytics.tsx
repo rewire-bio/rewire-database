@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { ANALYTICS_ORIGIN, ANALYTICS_FRAME_ORIGIN, CLIENT_KEY, CONSENT_KEY, Consent, isPublicAnalyticsPath, privacySignal, publicPage, publicReferrer, readConsent } from "@/lib/analytics/privacy";
 
 const measurementId = process.env.NEXT_PUBLIC_GA_ID || "";
+export const HUMAN_DELAY_MS = 500;
 const configured = process.env.NODE_ENV === "production" && /^G-[A-Z0-9]+$/.test(measurementId);
 
 export default function SiteAnalytics() {
@@ -14,6 +15,10 @@ export default function SiteAnalytics() {
   const [blocked, setBlocked] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [frameKey, setFrameKey] = useState(0);
+  // GA loads only after the page has been visible for HUMAN_DELAY_MS in one stretch, so
+  // bots that load a page and leave are never counted. The frame's first event,
+  // human_visit, is a GA key event, so every session that reaches GA counts as engaged.
+  const [human, setHuman] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
   const clientId = useRef<string>();
   const stopTimer = useRef<ReturnType<typeof setTimeout>>();
@@ -85,7 +90,19 @@ export default function SiteAnalytics() {
   // Analytics is always on (Tim, 16 Dec 2026): there is no notice or opt-out control. Browser
   // privacy signals (Do Not Track, Global Privacy Control) and a "No thanks" saved under the old
   // opt-in banner, until it expires, still keep it off.
-  const active = ready && publicPath && choice !== "denied" && !blocked;
+  useEffect(() => {
+    if (!ready || human) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = () => {
+      clearTimeout(timer);
+      if (document.visibilityState === "visible") timer = setTimeout(() => setHuman(true), HUMAN_DELAY_MS);
+    };
+    document.addEventListener("visibilitychange", check);
+    check();
+    return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", check); };
+  }, [ready, human]);
+
+  const active = ready && human && publicPath && choice !== "denied" && !blocked;
   function sendPage() {
     if (!active || stopping) return;
     const page = publicPage(window.location, document.title);

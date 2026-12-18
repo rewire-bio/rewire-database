@@ -171,6 +171,17 @@ describe("record search metadata", () => {
     expect(robots().sitemap).toBe("https://benchmarks.rewirebio.io/sitemap.xml");
     expect(robots().host).toBe("https://benchmarks.rewirebio.io");
   });
+  it("keeps thin record pages out of the index but crawlable, and indexes landing kinds", () => {
+    for (const kind of ["result", "evaluation", "configuration", "source", "protocol", "dataset_subset", "baseline", "evaluator"] as const) {
+      const item = record(`thin-${kind}`, kind);
+      expect(recordIsIndexable(item), kind).toBe(false);
+      const metadata = recordSearchMetadata(item, [item]);
+      expect(metadata.robots, kind).toEqual({ index: false, follow: true });
+      expect(metadata.alternates.canonical, kind).toBe(`https://benchmarks.rewirebio.io${recordHref(item)}`);
+    }
+    for (const kind of ["model", "method", "pipeline", "service", "benchmark", "task", "dataset"] as const)
+      expect(recordIsIndexable(record(`landing-${kind}`, kind)), kind).toBe(true);
+  });
   it("omits literal unitless and dimensionless from result titles and descriptions", () => {
     const result = record("unitless-result", "result", {
       name: "AUROC measurement",
@@ -203,7 +214,7 @@ describe("record search metadata", () => {
         recordIsIndexable(item),
       );
       expect(metadata.robots.index, item.id).toBe(
-        item.kind !== "claim" && item.kind !== "use_case",
+        ["model", "method", "pipeline", "service", "benchmark", "task", "dataset"].includes(item.kind),
       );
     }
     const expectedReleaseDate = catalogue.release_id.slice(0, 10);

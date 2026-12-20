@@ -11,24 +11,21 @@ const configured = process.env.NODE_ENV === "production" && /^G-[A-Z0-9]+$/.test
 type AnalyticsWindow = Window & { dataLayer?: unknown[]; gtag?: (...args: unknown[]) => void } & Record<string, unknown>;
 
 export const HUMAN_SIGNALS = ["mousemove", "pointerdown", "click", "scroll", "wheel", "keydown", "touchstart"];
-export const HUMAN_FALLBACK_MS = 2000;
 
 /**
- * Sends human_visit (a GA key event) on the first mouse move, click, scroll or key press, or after
- * HUMAN_FALLBACK_MS with none (Tim, 18 Dec 2026). Crawlers that load a page and wait 0.5 s without
- * moving send nothing unless they stay for the fallback.
+ * Sends human_visit (a GA key event) on the first mouse move, click, scroll or key press, and
+ * never without one. The 2 s fallback (18 Dec 2026) was dropped on 20 Dec because crawlers that
+ * load a page and wait sent it: 418 of 494 users on 19 Dec, nearly all with no engagement.
  */
 export function sendHumanVisit(win: Pick<Window, "addEventListener" | "removeEventListener"> & { gtag?: (...args: unknown[]) => void }, id: string) {
   let sent = false;
   const send = () => {
     if (sent) return;
     sent = true;
-    clearTimeout(timer);
     for (const name of HUMAN_SIGNALS) win.removeEventListener(name, send, true);
     win.gtag?.("event", "human_visit", { send_to: id });
   };
   for (const name of HUMAN_SIGNALS) win.addEventListener(name, send, { capture: true, passive: true });
-  const timer = setTimeout(send, HUMAN_FALLBACK_MS);
 }
 
 /** Loads Google's tag on this page, configures it and arranges human_visit. Runs once per page load. */

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isPublicAnalyticsPath, privacySignal, readConsent } from "../lib/analytics/privacy";
-import { HUMAN_FALLBACK_MS, HUMAN_SIGNALS, interactionEvent, loadAnalytics, sendHumanVisit } from "../components/SiteAnalytics";
+import { HUMAN_SIGNALS, interactionEvent, loadAnalytics, sendHumanVisit } from "../components/SiteAnalytics";
 
 type Fake = {
   tagName: string; type?: string; name?: string; id?: string; value?: string; checked?: boolean;
@@ -91,21 +91,27 @@ describe("human_visit", () => {
       listeners.get(signal)!();
       expect(gtag).toHaveBeenCalledWith("event", "human_visit", { send_to: "G-P0CLMZMKF8" });
       expect(listeners.size).toBe(0);
-      vi.advanceTimersByTime(HUMAN_FALLBACK_MS);
+      listeners.get(signal)?.();
       expect(gtag).toHaveBeenCalledTimes(1);
     }
     vi.useRealTimers();
   });
-  it("is sent after the fallback when the visitor does nothing", () => {
+  it("is never sent when the visitor does nothing", () => {
     vi.useFakeTimers();
     const { win, gtag, listeners } = fakeWindow();
     sendHumanVisit(win, "G-P0CLMZMKF8");
-    vi.advanceTimersByTime(HUMAN_FALLBACK_MS - 1);
+    vi.advanceTimersByTime(60_000);
     expect(gtag).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1);
-    expect(gtag).toHaveBeenCalledTimes(1);
-    expect(listeners.size).toBe(0);
+    expect(listeners.size).toBe(HUMAN_SIGNALS.length);
     vi.useRealTimers();
+  });
+  it("ignores a second signal fired before its listener is removed", () => {
+    const { win, gtag, listeners } = fakeWindow();
+    sendHumanVisit(win, "G-P0CLMZMKF8");
+    const send = listeners.get("click")!;
+    send();
+    send();
+    expect(gtag).toHaveBeenCalledTimes(1);
   });
 });
 

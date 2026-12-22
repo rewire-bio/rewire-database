@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "repository": "rewire-bio/rewire-benchmark-data",
-  "revision": "a908edec42bcc425f9d9ca54be24f0f9647283b3",
+  "revision": "74b8d96bb5d4fefc325d831db609a1f61d082d7d",
   "manifest_sha256": "da6e30c4ed209cca827bc0334eba5098a7743d7960c977d6320e1891238e7a4a",
   "release_id": "2026-12-18-f124ad243b95",
   "serving": {

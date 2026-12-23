@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
   "repository": "rewire-bio/rewire-benchmark-data",
-  "revision": "92b6d479bebcb3d8ff3c6e239a083f2b77b71c45",
-  "manifest_sha256": "7109b5839c23126ac2a81ec8b2a798cbfa1c5fe78444fc6a11bd9c814400e776",
-  "release_id": "2026-12-22-e876d8298eda",
+  "revision": "aad606c4969a941da43cabcfa86485026f7fb271",
+  "manifest_sha256": "e2d843c83e7bf7e59c266a4c6fc633b94cd595c2a0fdafe5751d3cad9ed599aa",
+  "release_id": "2026-12-23-ab1cd23b41ad",
   "serving": {
-    "tag": "serving/2026-12-22-e876d8298eda",
-    "file": "catalogue-2026-12-22-e876d8298eda.sqlite",
-    "sha256": "53e0c192ee98e4a05c7aecdd362cb3f318178a959c948c70750ad7a724e0ea40",
+    "tag": "serving/2026-12-23-ab1cd23b41ad",
+    "file": "catalogue-2026-12-23-ab1cd23b41ad.sqlite",
+    "sha256": "1d0b339969f16f156496c1672ede583e9b3066901916f5f5d39ee2c60c74d68b",
     "website_assets": true
   }
 }

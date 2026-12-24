@@ -1,0 +1,145 @@
+import fs from "node:fs";
+import { dataPath } from "./data-pin";
+
+/**
+ * The pipeline's extracted data: one SQLite file written by `pipeline export` in
+ * rewire-bio/rewire-benchmark-data (kb/pipeline/export.py, specification rule P14).
+ * It is pipeline output, published beside the pinned release and apart from it:
+ * pages, boards, comparisons and discrepancy checks never read it. Only the /mcp
+ * tools in lib/mcp-server.ts do.
+ */
+export const EXTRACTED_DIRECTORY = "extracted";
+export const EXTRACTED_FILE = /^extracted-\d{4}-\d{2}-\d{2}-[a-f0-9]{12}\.sqlite$/;
+export const EXTRACTED_SCHEMA_VERSION = "1";
+
+/** The tables of the file and what a row of each is. Any other name is refused. */
+export const EXTRACTED_TABLES = {
+  paper: "a paper with stored pipeline output: title and kind",
+  output: "a stage output a paper has: stage, version, status and when it was made",
+  value: "a value extracted from a paper as printed, with its labels and the address of the place that prints it",
+  link: "the record the linker chose for a value: system, benchmark and dataset",
+  fate: "what the records stage did with a value",
+  record: "a record the pipeline wrote, as stored, with its status",
+  mention: "a name a paper prints, with how often and as what",
+  reading: "a table reading: whether the table reports results, and its blocks of cells",
+  member: "a system a paper evaluates, with its printed spellings",
+  data: "a benchmark, dataset or named part a paper reports results on",
+  comparison: "the pipeline's records for a paper against the stored ones",
+  made_by: "what made a stage version: commit, settings and contract",
+} as const;
+export type ExtractedTable = keyof typeof EXTRACTED_TABLES;
+
+type Row = Record<string, unknown>;
+interface Statement { all(...args: (string | number)[]): Row[]; get(...args: (string | number)[]): Row | undefined }
+interface Database { prepare(sql: string): Statement; close(): void }
+
+// Loaded at runtime so bundlers never try to resolve the built-in.
+const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+
+/** The one extracted-data file of this deployment, or null when none is published with it. */
+export function extractedFile(): string | null {
+  const directory = dataPath(EXTRACTED_DIRECTORY);
+  if (!fs.existsSync(directory)) return null;
+  const names = fs.readdirSync(directory).filter((name) => EXTRACTED_FILE.test(name)).sort();
+  return names.length ? `${directory}/${names[names.length - 1]}` : null;
+}
+
+let cached: { file: string; db: Database } | undefined;
+
+function open(): Database | null {
+  const file = extractedFile();
+  if (!file) return null;
+  if (cached?.file === file) return cached.db;
+  cached?.db.close();
+  cached = undefined;
+  const db = new DatabaseSync(file, { readOnly: true }) as unknown as Database;
+  const version = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value;
+  if (version !== EXTRACTED_SCHEMA_VERSION) {
+    db.close();
+    throw new Error(`Extracted data schema ${String(version)} is not the supported ${EXTRACTED_SCHEMA_VERSION}`);
+  }
+  cached = { file, db };
+  return db;
+}
+
+export const NOT_PUBLISHED = {
+  available: false,
+  message: "No extracted pipeline data is published with this deployment yet. The released records are available through the other tools.",
+} as const;
+
+/** A stored field as a value: lists and objects were written as JSON text. */
+function parsed(value: unknown): unknown {
+  if (typeof value !== "string" || !/^[[{]/.test(value)) return value;
+  try { return JSON.parse(value); } catch { return value; }
+}
+
+const row = (found: Row): Row => Object.fromEntries(Object.entries(found).map(([key, value]) => [key, parsed(value)]));
+
+/** Words as an FTS5 expression: all of them, each taken literally. */
+function phrase(text: string): string {
+  return text.split(/\s+/).map((word) => word.replaceAll('"', "")).filter(Boolean).map((word) => `"${word}"`).join(" AND ");
+}
+
+const page = (limit = 25, offset = 0) => ({ limit: Math.min(Math.max(1, Math.trunc(limit)), 200), offset: Math.max(0, Math.trunc(offset)) });
+
+export function extractedInfo() {
+  const db = open();
+  if (!db) return NOT_PUBLISHED;
+  const meta = Object.fromEntries(db.prepare("SELECT key, value FROM meta").all().map((r) => [String(r.key), r.value]));
+  const tables = Object.fromEntries(Object.entries(EXTRACTED_TABLES).map(([name, what]) =>
+    [name, { rows: Number(db.prepare(`SELECT count(*) AS n FROM "${name}"`).get()?.n ?? 0), what }]));
+  return { available: true, ...meta, tables, made_by: db.prepare("SELECT * FROM made_by ORDER BY stage, version").all().map(row) };
+}
+
+export function extractedPapers({ query = "", limit, offset }: { query?: string; limit?: number; offset?: number }) {
+  const db = open();
+  if (!db) return NOT_PUBLISHED;
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const where = words.map(() => "lower(p.work_id || ' ' || coalesce(p.title, '')) LIKE ? ESCAPE '\\'").join(" AND ") || "1";
+  const like = words.map((word) => `%${word.replace(/[\\%_]/g, "\\$&")}%`);
+  const { limit: n, offset: skip } = page(limit, offset);
+  const total = Number(db.prepare(`SELECT count(*) AS n FROM paper p WHERE ${where}`).get(...like)?.n ?? 0);
+  const papers = db.prepare(
+    `SELECT p.work_id, p.title, p.kind, (SELECT group_concat(stage) FROM (SELECT stage FROM output o WHERE o.work_id = p.work_id ORDER BY rowid)) AS stages
+     FROM paper p WHERE ${where} ORDER BY p.work_id LIMIT ? OFFSET ?`).all(...like, n, skip)
+    .map((r) => ({ ...r, stages: String(r.stages ?? "").split(",").filter(Boolean) }));
+  return { available: true, total, limit: n, offset: skip, papers };
+}
+
+export function extractedRows({ table, work_id, text = "", limit, offset }:
+  { table: ExtractedTable; work_id?: string; text?: string; limit?: number; offset?: number }) {
+  const db = open();
+  if (!db) return NOT_PUBLISHED;
+  if (!Object.hasOwn(EXTRACTED_TABLES, table)) return { error: `Unknown table '${table}'. Tables: ${Object.keys(EXTRACTED_TABLES).join(", ")}` };
+  const { limit: n, offset: skip } = page(limit, offset);
+  const all = db.prepare(`SELECT * FROM "${table}" ${work_id && table !== "made_by" ? "WHERE lower(work_id) = lower(?)" : ""} ORDER BY rowid`)
+    .all(...(work_id && table !== "made_by" ? [work_id] : []));
+  const want = text.trim().toLowerCase();
+  const kept = want ? all.filter((r) => Object.values(r).some((value) => String(value ?? "").toLowerCase().includes(want))) : all;
+  return { available: true, table, total: kept.length, limit: n, offset: skip, rows: kept.slice(skip, skip + n).map(row) };
+}
+
+export function extractedNames({ text, kind, limit, offset }: { text: string; kind?: string; limit?: number; offset?: number }) {
+  const db = open();
+  if (!db) return NOT_PUBLISHED;
+  const match = phrase(text);
+  if (!match) return { error: "Give some words to search for." };
+  const found = db.prepare(`SELECT text, kind, stage, work_id FROM name WHERE name MATCH ? ${kind ? "AND kind = ?" : ""} ORDER BY rank LIMIT 5000`)
+    .all(...(kind ? [match, kind] : [match]));
+  const grouped = new Map<string, { name: string; kind: string; stages: Set<string>; papers: Set<string> }>();
+  for (const r of found) {
+    const key = `${String(r.text).toLowerCase()}\u0000${String(r.kind)}`;
+    const entry = grouped.get(key) ?? { name: String(r.text), kind: String(r.kind), stages: new Set(), papers: new Set() };
+    entry.stages.add(String(r.stage));
+    entry.papers.add(String(r.work_id));
+    grouped.set(key, entry);
+  }
+  const ranked = [...grouped.values()].sort((a, b) =>
+    b.papers.size - a.papers.size || a.name.length - b.name.length || a.name.localeCompare(b.name) || a.kind.localeCompare(b.kind));
+  const { limit: n, offset: skip } = page(limit, offset);
+  return {
+    available: true, total: ranked.length, limit: n, offset: skip,
+    names: ranked.slice(skip, skip + n).map((e) =>
+      ({ name: e.name, kind: e.kind, stages: [...e.stages].sort(), papers: e.papers.size, work_ids: [...e.papers].sort().slice(0, 25) })),
+  };
+}

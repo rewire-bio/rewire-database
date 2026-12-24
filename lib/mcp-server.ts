@@ -4,6 +4,7 @@ import { buildCatalogue } from "./catalogue-build";
 import { catalogueText } from "./catalogue-text";
 import { DATA_LICENCE, DATABASE_NAME, releaseCitation } from "./data-licence";
 import { contestedList, discrepancyHref, openFindingsForSystem } from "./discrepancies";
+import { EXTRACTED_TABLES, extractedInfo, extractedNames, extractedPapers, extractedRows, type ExtractedTable } from "./extracted";
 import { recordHref } from "./omics";
 import { telemetryFromRecord } from "./operational-telemetry";
 import { boardsForRecord, releaseBoards } from "./use-case-boards";
@@ -352,6 +353,84 @@ const TOOLS: ToolDef[] = [
   }),
 ];
 
+const EXTRACTED_NOTE = "This is pipeline output as extracted from each paper, separate from the released records the other tools return.";
+const EXTRACTED_TABLE_NAMES = Object.keys(EXTRACTED_TABLES) as [ExtractedTable, ...ExtractedTable[]];
+
+TOOLS.push(
+  def({
+    name: "extracted_data_info",
+    description: `Describe the extracted pipeline data published with this deployment: when and from which code it was made, its tables with row counts, and what made each stage version. ${EXTRACTED_NOTE}`,
+    schema: z.object({}).strict(),
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    run: () => extractedInfo(),
+  }),
+  def({
+    name: "list_extracted_papers",
+    description: `List the papers the pipeline has extracted data from, with the stages each has. ${EXTRACTED_NOTE}`,
+    schema: z.object({
+      query: z.string().optional(),
+      limit: z.number().int().min(1).max(200).default(25),
+      offset: z.number().int().min(0).default(0),
+    }).strict(),
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Words that must all be in the paper's id or title (optional)." },
+        limit: { type: "integer", minimum: 1, maximum: 200, default: 25 },
+        offset: { type: "integer", minimum: 0, default: 0 },
+      },
+      additionalProperties: false,
+    },
+    run: (args) => extractedPapers(args),
+  }),
+  def({
+    name: "get_extracted_rows",
+    description: `Read rows of one table of the extracted pipeline data, usually for one paper: ${Object.entries(EXTRACTED_TABLES).map(([name, what]) => `${name} (${what})`).join("; ")}. Every row carries its work id, stage, stage version and code head. ${EXTRACTED_NOTE}`,
+    schema: z.object({
+      table: z.enum(EXTRACTED_TABLE_NAMES),
+      work_id: z.string().optional(),
+      text: z.string().optional(),
+      limit: z.number().int().min(1).max(200).default(25),
+      offset: z.number().int().min(0).default(0),
+    }).strict(),
+    inputSchema: {
+      type: "object",
+      properties: {
+        table: { type: "string", enum: EXTRACTED_TABLE_NAMES, description: "Which table to read." },
+        work_id: { type: "string", description: "Paper id from list_extracted_papers, such as doi:10.1126/sciadv.ady9432 (optional)." },
+        text: { type: "string", description: "Keep rows with this text in any field (optional)." },
+        limit: { type: "integer", minimum: 1, maximum: 200, default: 25 },
+        offset: { type: "integer", minimum: 0, default: 0 },
+      },
+      required: ["table"],
+      additionalProperties: false,
+    },
+    run: (args) => extractedRows(args),
+  }),
+  def({
+    name: "search_extracted_names",
+    description: `Find a name across every paper the pipeline has read: the systems, datasets, benchmarks, metrics and labels it found, with how many papers print each and which. ${EXTRACTED_NOTE}`,
+    schema: z.object({
+      text: z.string().min(1),
+      kind: z.string().optional(),
+      limit: z.number().int().min(1).max(200).default(25),
+      offset: z.number().int().min(0).default(0),
+    }).strict(),
+    inputSchema: {
+      type: "object",
+      properties: {
+        text: { type: "string", description: "Words that must all be in the name." },
+        kind: { type: "string", description: "Keep one kind, such as system, dataset, benchmark, metric or label (optional)." },
+        limit: { type: "integer", minimum: 1, maximum: 200, default: 25 },
+        offset: { type: "integer", minimum: 0, default: 0 },
+      },
+      required: ["text"],
+      additionalProperties: false,
+    },
+    run: (args) => extractedNames(args),
+  }),
+);
+
 const TOOL_MAP = new Map(TOOLS.map((t) => [t.name, t]));
 
 function releaseHeader(): Record<string, string> {
@@ -437,7 +516,7 @@ export async function handleMcpRequest(request: Request): Promise<Response> {
         protocolVersion,
         capabilities: { tools: {} },
         serverInfo: { name: MCP_SERVER_NAME, version: MCP_SERVER_VERSION },
-        instructions: `Read-only Rewire biological AI benchmark database (release ${releaseId}). Use list_use_cases, get_use_case_board, get_model_profile, and list_discrepancies; every value links to its source record.`,
+        instructions: `Read-only Rewire biological AI benchmark database (release ${releaseId}). Use list_use_cases, get_use_case_board, get_model_profile, and list_discrepancies; every value links to its source record. The tools with extracted in their name return pipeline output as extracted from each paper, separate from the released records.`,
       },
     });
   }

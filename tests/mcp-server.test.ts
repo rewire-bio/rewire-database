@@ -40,7 +40,7 @@ describe("hosted read-only /mcp server", () => {
     expect(info.transport).toBe("streamable-http");
     expect(info.read_only).toBe(true);
     expect(info.release_id).toBe(catalogue.release_id);
-    expect(info.tools).toHaveLength(8);
+    expect(info.tools).toHaveLength(12);
   });
 
   it("handles initialize, notifications/initialized, ping, and tools/list", async () => {
@@ -78,6 +78,10 @@ describe("hosted read-only /mcp server", () => {
       "list_discrepancies",
       "get_discrepancy",
       "get_record",
+      "extracted_data_info",
+      "list_extracted_papers",
+      "get_extracted_rows",
+      "search_extracted_names",
     ]);
   });
 

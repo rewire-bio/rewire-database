@@ -1,0 +1,136 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { POST } from "../app/mcp/route";
+import { EXTRACTED_TABLES, extractedFile, extractedInfo, extractedNames, extractedPapers, extractedRows } from "../lib/extracted";
+
+// Written by `pipeline export` in rewire-benchmark-data from its own test root
+// (kb/pipeline/tests/test_serve.py), so the reader is tested against the real writer.
+const FIXTURE = path.join(__dirname, "fixtures/extracted/extracted-2026-12-24-aaaaaaaaaaaa.sqlite");
+const PAPER = "doi:10.1/x";
+const realRoot = process.env.REWIRE_DATA_ROOT;
+
+function useRoot(withFile: boolean) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "extracted-"));
+  if (withFile) {
+    fs.mkdirSync(path.join(root, "extracted"));
+    fs.copyFileSync(FIXTURE, path.join(root, "extracted", path.basename(FIXTURE)));
+    fs.writeFileSync(path.join(root, "extracted", "notes.txt"), "not a data file");
+  }
+  process.env.REWIRE_DATA_ROOT = root;
+  return root;
+}
+
+async function callTool(name: string, args: Record<string, unknown> = {}) {
+  const res = await POST(new Request("https://benchmarks.rewirebio.io/mcp", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+  }));
+  return (await res.json()).result as { isError?: boolean; structuredContent: Record<string, unknown> };
+}
+
+afterEach(() => {
+  if (realRoot === undefined) delete process.env.REWIRE_DATA_ROOT;
+  else process.env.REWIRE_DATA_ROOT = realRoot;
+});
+
+describe("extracted pipeline data", () => {
+  it("says so when no file is published, and reads nothing", () => {
+    useRoot(false);
+    expect(extractedFile()).toBeNull();
+    for (const answer of [extractedInfo(), extractedPapers({}), extractedRows({ table: "value" }), extractedNames({ text: "model" })])
+      expect(answer).toMatchObject({ available: false });
+  });
+
+  it("describes the file: where it came from, its tables and what made each stage version", () => {
+    const root = useRoot(true);
+    expect(extractedFile()).toBe(path.join(root, "extracted", path.basename(FIXTURE)));
+    const info = extractedInfo() as Record<string, any>;
+    expect(info).toMatchObject({ available: true, schema_version: "1", head: "a".repeat(40), quote_limit: "300" });
+    expect(info.what).toContain("Separate from the released records");
+    expect(Object.keys(info.tables)).toEqual(Object.keys(EXTRACTED_TABLES));
+    expect(info.tables.value.rows).toBe(4);
+    expect(info.tables.record.rows).toBe(2);
+    expect(info.made_by.map((r: any) => r.stage)).toContain("extract");
+  });
+
+  it("lists papers by id or title with their stages", () => {
+    useRoot(true);
+    const all = extractedPapers({}) as any;
+    expect(all.total).toBe(2);
+    expect(all.papers.map((p: any) => p.work_id)).toEqual(["doi:10.1/Other_Paper", PAPER]);
+    expect(all.papers[1].stages).toEqual(["archive", "mentions", "extract", "read", "cast", "link", "records", "compare"]);
+    expect((extractedPapers({ query: "second" }) as any).papers).toMatchObject([{ work_id: "doi:10.1/Other_Paper", title: "Second" }]);
+    expect((extractedPapers({ query: "100%_" }) as any).total).toBe(0);
+    expect((extractedPapers({ limit: 1, offset: 1 }) as any).papers).toHaveLength(1);
+  });
+
+  it("reads the rows of a table for a paper, with lists and objects as values", () => {
+    useRoot(true);
+    const values = extractedRows({ table: "value", work_id: PAPER.toUpperCase() }) as any;
+    expect(values.total).toBe(3);
+    expect(values.rows[0]).toMatchObject({ work_id: PAPER, stage: "extract", version: "v1", head: "a".repeat(40), pred_id: "v1", value: "0.91", labels: ["A", "AUROC"] });
+    expect((extractedRows({ table: "value", work_id: PAPER, text: "samples" }) as any).rows.map((r: any) => r.pred_id)).toEqual(["v3"]);
+    expect((extractedRows({ table: "link", work_id: PAPER }) as any).rows[0]).toMatchObject({ pred_id: "v1", system: "model-a", named: "Model A" });
+    // a record is as the pipeline stored it, with its status and no added marks
+    const records = extractedRows({ table: "record", work_id: PAPER }) as any;
+    expect(records.rows.map((r: any) => [r.id, r.status])).toEqual([["model-a", "needs_review"], ["r1", "needs_review"]]);
+    expect(Object.keys(records.rows[0])).toEqual(["work_id", "stage", "version", "head", "id", "kind", "name", "status", "source_ids", "links", "attributes"]);
+    expect((extractedRows({ table: "comparison", work_id: PAPER }) as any).rows[0].pinned).toEqual({ reproduced: 1 });
+    expect((extractedRows({ table: "made_by", work_id: PAPER }) as any).total).toBeGreaterThan(5);
+    expect((extractedRows({ table: "value", limit: 2, offset: 3 }) as any).rows).toHaveLength(1);
+    expect(extractedRows({ table: "sqlite_master" as never })).toMatchObject({ error: expect.stringContaining("Unknown table") });
+  });
+
+  it("finds a name across papers", () => {
+    useRoot(true);
+    const found = extractedNames({ text: "model a" }) as any;
+    expect(found.names[0]).toMatchObject({ name: "Model A", papers: 2, work_ids: ["doi:10.1/Other_Paper", PAPER] });
+    expect((extractedNames({ text: "model a", kind: "named system" }) as any).names).toMatchObject([{ kind: "named system", stages: ["link"] }]);
+    expect((extractedNames({ text: 'clin"var' }) as any).names).toMatchObject([{ name: "ClinVar", kind: "dataset" }]);
+    expect(extractedNames({ text: "  " })).toMatchObject({ error: expect.any(String) });
+    expect((extractedNames({ text: "model a", limit: 1, offset: 1 }) as any).names).toHaveLength(1);
+  });
+
+  it("refuses a file of another schema", () => {
+    const root = useRoot(true);
+    const other = path.join(root, "extracted", "extracted-2026-12-25-bbbbbbbbbbbb.sqlite");
+    fs.copyFileSync(FIXTURE, other);
+    const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+    const db = new DatabaseSync(other);
+    db.exec("UPDATE meta SET value = '2' WHERE key = 'schema_version'");
+    db.close();
+    expect(() => extractedInfo()).toThrow("schema 2 is not the supported 1");
+  });
+
+  it("is offered by /mcp as pipeline output, apart from the released records", async () => {
+    useRoot(true);
+    const info = await callTool("extracted_data_info");
+    expect(info.structuredContent).toMatchObject({ available: true });
+    expect((await callTool("list_extracted_papers", { query: "paper" })).structuredContent.total).toBe(2);
+    expect((await callTool("get_extracted_rows", { table: "member", work_id: PAPER })).structuredContent.rows).toMatchObject([{ name: "Model A", printed: ["A"] }]);
+    expect((await callTool("search_extracted_names", { text: "BEND" })).structuredContent.total).toBe(1);
+    expect((await callTool("get_extracted_rows", { table: "eval" })).isError).toBe(true);
+    const list = await (await POST(new Request("https://benchmarks.rewirebio.io/mcp", {
+      method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+    }))).json();
+    const extracted = list.result.tools.filter((t: { name: string }) => t.name.includes("extracted"));
+    expect(extracted.map((t: { name: string }) => t.name)).toEqual(["extracted_data_info", "list_extracted_papers", "get_extracted_rows", "search_extracted_names"]);
+    for (const tool of extracted) expect(tool.description).toContain("separate from the released records");
+  });
+
+  it("is read by the /mcp tools only: pages, boards and the API never import it (rule P14)", () => {
+    const importers: string[] = [];
+    const walk = (directory: string) => {
+      for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+        const name = path.join(directory, entry.name);
+        if (entry.isDirectory()) walk(name);
+        else if (/\.(ts|tsx|mjs)$/.test(entry.name) && /from ["'][^"']*\/extracted["']/.test(fs.readFileSync(name, "utf8"))) importers.push(path.relative(process.cwd(), name));
+      }
+    };
+    for (const directory of ["app", "components", "lib", "shared", "scripts", "cloudflare"]) if (fs.existsSync(directory)) walk(directory);
+    expect(importers).toEqual(["lib/mcp-server.ts"]);
+  });
+});

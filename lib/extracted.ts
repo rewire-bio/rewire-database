@@ -136,7 +136,9 @@ export function extractedRows({ table, work_id, text = "", limit, offset }:
   }
   const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
   const total = Number(db.prepare(`SELECT count(*) AS n FROM "${table}" ${clause}`).get(...args)?.n ?? 0);
-  const rows = db.prepare(`SELECT * FROM "${table}" ${clause} ORDER BY rowid LIMIT ? OFFSET ?`).all(...args, n, skip).map(row);
+  // Counted names come most-printed first: by key the list opens with stray numbers.
+  const order = table === "corpus_name" ? "papers DESC, mentions DESC, key" : "rowid";
+  const rows = db.prepare(`SELECT * FROM "${table}" ${clause} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...args, n, skip).map(row);
   return { available: true, table, total, limit: n, offset: skip, rows };
 }
 

@@ -15,6 +15,8 @@ export const EXTRACTED_SCHEMA_VERSION = "1";
 /** The tables of the file and what a row of each is. Any other name is refused. */
 export const EXTRACTED_TABLES = {
   paper: "a paper with stored pipeline output: title and kind",
+  archive_work: "a work the archive holds, with or without pipeline output: kind, title, year, the roles of its files, licences, flags, links to code and the ids merged into it",
+  archive_file: "a file of an archived work: sha256, name, archive path, role, media type, bytes, origin and licence (the file itself is not served)",
   output: "a stage output a paper has: stage, version, status and when it was made",
   value: "a value extracted from a paper as printed, with its labels and the address of the place that prints it",
   link: "the record the linker chose for a value: system, benchmark and dataset",
@@ -35,7 +37,7 @@ export const EXTRACTED_TABLES = {
 /** Tables counted over all papers: their rows belong to no one paper. */
 const ACROSS_PAPERS = new Set<string>(["made_by", "corpus_name", "corpus_holds", "corpus_short", "same_name"]);
 /** Tables a file written before they existed may lack; such a file is still read. */
-const LATER_TABLES = new Set<string>(["row", "corpus_name", "corpus_holds", "corpus_short", "same_name"]);
+const LATER_TABLES = new Set<string>(["archive_work", "archive_file", "row", "corpus_name", "corpus_holds", "corpus_short", "same_name"]);
 export type ExtractedTable = keyof typeof EXTRACTED_TABLES;
 
 type Row = Record<string, unknown>;

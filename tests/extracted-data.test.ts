@@ -51,7 +51,7 @@ describe("extracted pipeline data", () => {
     expect(info).toMatchObject({ available: true, schema_version: "1", head: "a".repeat(40), quote_limit: "300" });
     expect(info.what).toContain("Separate from the released records");
     // every table but the one this file was written before
-    expect(Object.keys(info.tables)).toEqual(Object.keys(EXTRACTED_TABLES).filter((name) => name !== "same_name"));
+    expect(Object.keys(info.tables)).toEqual(Object.keys(EXTRACTED_TABLES).filter((name) => !["same_name", "archive_work", "archive_file"].includes(name)));
     expect(info.tables.value.rows).toBe(4);
     expect(info.tables.record.rows).toBe(2);
     expect(info.made_by.map((r: any) => r.stage)).toContain("extract");
@@ -112,6 +112,27 @@ describe("extracted pipeline data", () => {
     expect((extractedInfo() as any).tables.same_name.rows).toBe(3);
     expect((extractedRows({ table: "same_name", work_id: PAPER, text: "one set" }) as any).rows).toMatchObject([{ printed: "Set F" }, { schema: "scores", entity: "Set F", printed: "F set", why: "one set" }]);
     expect((extractedRows({ table: "row", work_id: PAPER }) as any).rows[0].same_as).toEqual({ data: { entity: "Set F", kind: "dataset" } });
+  });
+
+  it("serves the archive's index: every work and its files, by work or by words", () => {
+    const root = useRoot(true);
+    expect(extractedRows({ table: "archive_work" })).toMatchObject({ error: expect.stringContaining("before the 'archive_work' table existed") });
+    // The tables as kb/pipeline/export.py creates them.
+    const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+    const db = new DatabaseSync(path.join(root, "extracted", path.basename(FIXTURE)));
+    db.exec(`CREATE TABLE archive_work(work_id, kind, title, year, roles, licences, flags, code_repositories, also_known_as, head);
+      CREATE TABLE archive_file(work_id, sha256, name, path, role, media_type, bytes, origin, licence, head);
+      INSERT INTO archive_work VALUES ('${PAPER}', 'article', 'A paper', 2025, '["article-xml"]', '["CC-BY-4.0"]', '[]', '[{"url":"https://github.com/a/b"}]', '["pmc:PMC1"]', 'h'),
+        ('doi:10.1/unread', 'dataset', 'A deposit nothing has read', 2024, '["data"]', '[]', '[]', '[]', '[]', 'h');
+      INSERT INTO archive_file VALUES ('${PAPER}', 'aa', 'article.xml', 'archive/x/v1/article.xml', 'article-xml', 'application/xml', 10, 'publisher', 'CC-BY-4.0', 'h'),
+        ('doi:10.1/unread', 'bb', 'data.csv', 'archive/y/v1/data.csv', 'data', 'text/csv', 5, 'zenodo', '', 'h')`);
+    db.close();
+    expect((extractedInfo() as any).tables.archive_work.rows).toBe(2);
+    expect((extractedRows({ table: "archive_work", text: "nothing has read" }) as any).rows).toMatchObject([{ work_id: "doi:10.1/unread", kind: "dataset", roles: ["data"] }]);
+    expect((extractedRows({ table: "archive_work", work_id: PAPER }) as any).rows).toMatchObject([
+      { title: "A paper", year: 2025, code_repositories: [{ url: "https://github.com/a/b" }], also_known_as: ["pmc:PMC1"] }]);
+    expect((extractedRows({ table: "archive_file", work_id: PAPER }) as any).rows).toMatchObject([{ sha256: "aa", role: "article-xml", bytes: 10 }]);
+    expect((extractedRows({ table: "archive_file", text: "text/csv" }) as any).total).toBe(1);
   });
 
   it("still reads a file written before the later tables existed", () => {

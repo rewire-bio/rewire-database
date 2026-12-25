@@ -5,7 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { NextRequest } from "next/server";
 import { checkPrepared, checkReceipt } from "../scripts/server-entry.mjs";
-import { fetchServingData, verifyServing } from "../scripts/fetch-serving-data.mjs";
+import { renderFiles } from "../scripts/build-web.mjs";
+import { fetchServingData, verifyExtracted, verifyServing } from "../scripts/fetch-serving-data.mjs";
 import { middleware } from "../middleware";
 import { downloadRedirect } from "../lib/download-map";
 import { GET as receiptRoute } from "../app/deployment.json/route";
@@ -113,6 +114,40 @@ describe("embedded prepared release", () => {
       fs.rmSync(file);
       await expect(fetchServingData({ root, fetchImpl: (async () => new Response("altered")) as never })).rejects.toThrow("differs from the lock");
       expect(fs.readdirSync(path.join(root, "serving"))).toEqual([]);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+  it("takes an extracted-data pin of its own shape only, and none at all is fine", () => {
+    const extracted = { tag: "extracted/2026-12-25-aaaaaaaaaaaa", file: "extracted-2026-12-25-aaaaaaaaaaaa.sqlite", sha256: "e".repeat(64) };
+    expect(verifyExtracted(lock)).toBeNull();
+    expect(verifyExtracted({ ...lock, extracted })).toEqual(extracted);
+    for (const wrong of [null, { ...extracted, tag: "serving/2026-12-25-aaaaaaaaaaaa" }, { ...extracted, file: "catalogue-2026-12-25-aaaaaaaaaaaa.sqlite" },
+      { ...extracted, sha256: "e" }, { ...extracted, tag: "extracted/latest", file: "extracted-latest.sqlite" }, { ...extracted, url: "https://elsewhere.test/x" }])
+      expect(() => verifyExtracted({ ...lock, extracted: wrong })).toThrow("extracted");
+    expect(renderFiles({ ...lock, extracted }, os.tmpdir())).toContain(`extracted/${extracted.file}`);
+    expect(renderFiles(lock, os.tmpdir()).some((name: string) => name.startsWith("extracted/"))).toBe(false);
+  });
+  it("downloads the pinned extracted data beside the prepared file, and drops it when the pin goes", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "rewire-extracted-"));
+    try {
+      const prepared = Buffer.from("prepared release bytes");
+      const data = Buffer.from("extracted data bytes");
+      const extracted = { tag: "extracted/2026-12-25-aaaaaaaaaaaa", file: "extracted-2026-12-25-aaaaaaaaaaaa.sqlite", sha256: sha(data) };
+      const pinned = { ...lock, serving: { ...serving, sha256: sha(prepared) }, extracted };
+      fs.writeFileSync(path.join(root, "benchmark-data.lock.json"), JSON.stringify(pinned));
+      fs.mkdirSync(path.join(root, "extracted"));
+      fs.writeFileSync(path.join(root, "extracted", "extracted-2026-12-01-bbbbbbbbbbbb.sqlite"), "an earlier pin");
+      const fetchImpl = vi.fn(async (url: string) => new Response(String(url).includes("/extracted/") ? data : prepared));
+      await fetchServingData({ root, fetchImpl: fetchImpl as never });
+      expect(fetchImpl.mock.calls.map((c) => String(c[0]))).toContain(`https://github.com/${lock.repository}/releases/download/${extracted.tag}/${extracted.file}`);
+      expect(fs.readdirSync(path.join(root, "extracted"))).toEqual([extracted.file]);
+      expect(fs.readFileSync(path.join(root, "extracted", extracted.file))).toEqual(data);
+      await fetchServingData({ root, fetchImpl: fetchImpl as never });
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+      fs.writeFileSync(path.join(root, "benchmark-data.lock.json"), JSON.stringify({ ...pinned, extracted: { ...extracted, sha256: "0".repeat(64) } }));
+      await expect(fetchServingData({ root, fetchImpl: fetchImpl as never })).rejects.toThrow("differs from the lock");
+      fs.writeFileSync(path.join(root, "benchmark-data.lock.json"), JSON.stringify({ ...pinned, extracted: undefined }));
+      await fetchServingData({ root, fetchImpl: fetchImpl as never });
+      expect(fs.readdirSync(path.join(root, "extracted"))).toEqual([]);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 });

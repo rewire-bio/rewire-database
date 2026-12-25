@@ -14,7 +14,7 @@ import { catalogueIndexPaths, withoutVerifiedAliases } from "../lib/catalogue-in
 import { recordPageMetadata } from "../lib/record-page";
 import { localRecordPage } from "../lib/record-page-local";
 import { resultPageTitle } from "../lib/result-labels";
-import type { ResultRecordPage } from "../lib/record-pages";
+import { liveRecordPageSource, type ResultRecordPage } from "../lib/record-pages";
 import { getResearch } from "../shared/omics/research";
 import { contestedPaths } from "../lib/discrepancies";
 import { PRIMARY_USE_CASE_PATHS } from "../lib/sitemap";
@@ -314,7 +314,7 @@ function checkSitemapInventory(catalogue: CatalogueSnapshot, urls: Set<string>) 
     ...getResearch(catalogue).investigations.map((report) => `/investigations/${report.id}/`),
     "/contested/", ...contestedPaths(),
     ...useCaseSlugs(catalogue).map((slug) => `/use-cases/${slug}/`),
-    ...catalogueIndexPaths(withoutVerifiedAliases(catalogue.records, createCatalogueQuery(catalogue).association)),
+    ...catalogueIndexPaths(withoutVerifiedAliases(catalogue.records, liveRecordPageSource(createCatalogueQuery(catalogue)).verifiedAssociation)),
     ...catalogue.records.filter(recordIsIndexable).map(recordHref),
   ].map((pathname) => ORIGIN + pathname));
   assert.deepEqual([...urls].filter((url) => !expected.has(url)), [], "Unexpected sitemap URLs");

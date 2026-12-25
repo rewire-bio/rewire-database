@@ -103,7 +103,7 @@ describe("embedded prepared release", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "rewire-serving-"));
     try {
       const body = Buffer.from("prepared release bytes");
-      const pinned = { ...lock, serving: { ...serving, sha256: sha(body) } };
+      const pinned = { ...lock, serving: { ...serving, sha256: sha(body) }, extracted: undefined };
       fs.writeFileSync(path.join(root, "benchmark-data.lock.json"), JSON.stringify(pinned));
       const fetchImpl = vi.fn(async () => new Response(body));
       const file = await fetchServingData({ root, fetchImpl: fetchImpl as never });
@@ -118,13 +118,15 @@ describe("embedded prepared release", () => {
   });
   it("takes an extracted-data pin of its own shape only, and none at all is fine", () => {
     const extracted = { tag: "extracted/2026-12-25-aaaaaaaaaaaa", file: "extracted-2026-12-25-aaaaaaaaaaaa.sqlite", sha256: "e".repeat(64) };
-    expect(verifyExtracted(lock)).toBeNull();
+    const bare = { ...lock, extracted: undefined };
+    expect(verifyExtracted(bare)).toBeNull();
+    expect(verifyExtracted(lock)).toEqual((lock as { extracted?: unknown }).extracted ?? null);
     expect(verifyExtracted({ ...lock, extracted })).toEqual(extracted);
     for (const wrong of [null, { ...extracted, tag: "serving/2026-12-25-aaaaaaaaaaaa" }, { ...extracted, file: "catalogue-2026-12-25-aaaaaaaaaaaa.sqlite" },
       { ...extracted, sha256: "e" }, { ...extracted, tag: "extracted/latest", file: "extracted-latest.sqlite" }, { ...extracted, url: "https://elsewhere.test/x" }])
       expect(() => verifyExtracted({ ...lock, extracted: wrong })).toThrow("extracted");
     expect(renderFiles({ ...lock, extracted }, os.tmpdir())).toContain(`extracted/${extracted.file}`);
-    expect(renderFiles(lock, os.tmpdir()).some((name: string) => name.startsWith("extracted/"))).toBe(false);
+    expect(renderFiles(bare, os.tmpdir()).some((name: string) => name.startsWith("extracted/"))).toBe(false);
   });
   it("downloads the pinned extracted data beside the prepared file, and drops it when the pin goes", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "rewire-extracted-"));

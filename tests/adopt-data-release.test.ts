@@ -34,7 +34,7 @@ describe("data release adoption", () => {
     const manifest = Buffer.from(JSON.stringify({ release_id: releaseId }));
     const receipt = { release_id: releaseId, file: `catalogue-${releaseId}.sqlite`, sha256: "f".repeat(64) };
     const revision = "a".repeat(40);
-    expect(lockFor(lock, { releaseId, revision, manifest, receipt })).toEqual({
+    expect(lockFor({ ...lock, extracted: undefined }, { releaseId, revision, manifest, receipt })).toEqual({
       schema_version: 1, repository: "rewire-bio/rewire-benchmark-data", revision,
       manifest_sha256: crypto.createHash("sha256").update(manifest).digest("hex"), release_id: releaseId,
       serving: { tag: `serving/${releaseId}`, file: receipt.file, sha256: receipt.sha256 },

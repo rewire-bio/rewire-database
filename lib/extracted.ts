@@ -30,11 +30,12 @@ export const EXTRACTED_TABLES = {
   corpus_name: "a tagged name counted over every paper: its key, the spelling printed most, kind, papers, mentions, and whether a record holds it",
   corpus_holds: "a spelling a stored record holds, by the key names are counted under",
   corpus_short: "a short form papers define with one long form, and the key it is counted under",
+  same_name: "a spelling the rows of a schema print (printed) and the name its group goes by (entity): the curation run said they denote one thing, and why",
 } as const;
 /** Tables counted over all papers: their rows belong to no one paper. */
-const ACROSS_PAPERS = new Set<string>(["made_by", "corpus_name", "corpus_holds", "corpus_short"]);
+const ACROSS_PAPERS = new Set<string>(["made_by", "corpus_name", "corpus_holds", "corpus_short", "same_name"]);
 /** Tables a file written before they existed may lack; such a file is still read. */
-const LATER_TABLES = new Set<string>(["row", "corpus_name", "corpus_holds", "corpus_short"]);
+const LATER_TABLES = new Set<string>(["row", "corpus_name", "corpus_holds", "corpus_short", "same_name"]);
 export type ExtractedTable = keyof typeof EXTRACTED_TABLES;
 
 type Row = Record<string, unknown>;
@@ -85,6 +86,20 @@ function parsed(value: unknown): unknown {
 }
 
 const row = (found: Row): Row => Object.fromEntries(Object.entries(found).map(([key, value]) => [key, parsed(value)]));
+
+/**
+ * A schema row with `same_as`: for each field whose printed text the curation run grouped with other
+ * spellings, the name the group goes by. Matched as the file states it, by exact text within the schema.
+ */
+function named(db: Database, found: Row): Row {
+  const fields = found.fields && typeof found.fields === "object" ? Object.entries(found.fields as Row) : [];
+  const entity = db.prepare("SELECT entity, kind FROM same_name WHERE schema = ? AND printed = ? ORDER BY rowid LIMIT 1");
+  const same = fields.flatMap(([field, value]) => {
+    const group = typeof value === "string" ? entity.get(String(found.schema), value) : undefined;
+    return group ? [[field, { entity: group.entity, kind: group.kind }]] : [];
+  });
+  return same.length ? { ...found, same_as: Object.fromEntries(same) } : found;
+}
 
 /** Words as an FTS5 expression: all of them, each taken literally. */
 function phrase(text: string): string {
@@ -139,7 +154,7 @@ export function extractedRows({ table, work_id, text = "", limit, offset }:
   // Counted names come most-printed first: by key the list opens with stray numbers.
   const order = table === "corpus_name" ? "papers DESC, mentions DESC, key" : "rowid";
   const rows = db.prepare(`SELECT * FROM "${table}" ${clause} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...args, n, skip).map(row);
-  return { available: true, table, total, limit: n, offset: skip, rows };
+  return { available: true, table, total, limit: n, offset: skip, rows: table === "row" && holds(db, "same_name") ? rows.map((r) => named(db, r)) : rows };
 }
 
 export function extractedNames({ text, kind, limit, offset }: { text: string; kind?: string; limit?: number; offset?: number }) {

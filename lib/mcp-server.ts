@@ -385,7 +385,7 @@ TOOLS.push(
   }),
   def({
     name: "get_extracted_rows",
-    description: `Read rows of one table of the extracted pipeline data, usually for one paper: ${Object.entries(EXTRACTED_TABLES).map(([name, what]) => `${name} (${what})`).join("; ")}. Every row of a paper carries its work id, stage, stage version and code head; made_by and the corpus tables are counted over all papers. ${EXTRACTED_NOTE}`,
+    description: `Read rows of one table of the extracted pipeline data, usually for one paper: ${Object.entries(EXTRACTED_TABLES).map(([name, what]) => `${name} (${what})`).join("; ")}. Every row of a paper carries its work id, stage, stage version and code head; made_by, same_name and the corpus tables are counted over all papers. A row of the row table carries same_as where a field's printed text belongs to a same_name group. ${EXTRACTED_NOTE}`,
     schema: z.object({
       table: z.enum(EXTRACTED_TABLE_NAMES),
       work_id: z.string().optional(),

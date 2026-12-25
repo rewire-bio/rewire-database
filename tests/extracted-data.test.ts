@@ -50,7 +50,8 @@ describe("extracted pipeline data", () => {
     const info = extractedInfo() as Record<string, any>;
     expect(info).toMatchObject({ available: true, schema_version: "1", head: "a".repeat(40), quote_limit: "300" });
     expect(info.what).toContain("Separate from the released records");
-    expect(Object.keys(info.tables)).toEqual(Object.keys(EXTRACTED_TABLES));
+    // every table but the one this file was written before
+    expect(Object.keys(info.tables)).toEqual(Object.keys(EXTRACTED_TABLES).filter((name) => name !== "same_name"));
     expect(info.tables.value.rows).toBe(4);
     expect(info.tables.record.rows).toBe(2);
     expect(info.made_by.map((r: any) => r.stage)).toContain("extract");
@@ -95,6 +96,22 @@ describe("extracted pipeline data", () => {
     expect((extractedRows({ table: "row", work_id: PAPER }) as any).rows).toMatchObject([
       { schema: "scores", table: "score", fields: { value: "0.91", data: "Set F" }, not_from_a_cell: { data: "figure" } }]);
     expect((extractedRows({ table: "value", text: "100%_" }) as any).total).toBe(0);
+  });
+
+  it("serves the names a curation run said are one thing, and says so on the rows that print them", () => {
+    const root = useRoot(true);
+    expect(extractedRows({ table: "same_name" })).toMatchObject({ error: expect.stringContaining("before the 'same_name' table existed") });
+    expect((extractedRows({ table: "row", work_id: PAPER }) as any).rows[0].same_as).toBeUndefined();
+    // The table as kb/pipeline/export.py creates it (rewire-benchmark-data PR 954).
+    const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+    const db = new DatabaseSync(path.join(root, "extracted", path.basename(FIXTURE)));
+    db.exec(`CREATE TABLE same_name(schema, kind, entity, printed, why, head);
+      INSERT INTO same_name VALUES ('scores', 'dataset', 'Set F', 'Set F', 'one set', 'h'), ('scores', 'dataset', 'Set F', 'F set', 'one set', 'h'),
+        ('other', 'metric', 'score', '0.91', 'another schema', 'h')`);
+    db.close();
+    expect((extractedInfo() as any).tables.same_name.rows).toBe(3);
+    expect((extractedRows({ table: "same_name", work_id: PAPER, text: "one set" }) as any).rows).toMatchObject([{ printed: "Set F" }, { schema: "scores", entity: "Set F", printed: "F set", why: "one set" }]);
+    expect((extractedRows({ table: "row", work_id: PAPER }) as any).rows[0].same_as).toEqual({ data: { entity: "Set F", kind: "dataset" } });
   });
 
   it("still reads a file written before the later tables existed", () => {

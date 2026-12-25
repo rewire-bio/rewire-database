@@ -7,7 +7,7 @@ import { EXTRACTED_TABLES, extractedFile, extractedInfo, extractedNames, extract
 
 // Written by `pipeline export` in rewire-benchmark-data from its own test root
 // (kb/pipeline/tests/test_serve.py), so the reader is tested against the real writer.
-const FIXTURE = path.join(__dirname, "fixtures/extracted/extracted-2026-12-24-aaaaaaaaaaaa.sqlite");
+const FIXTURE = path.join(__dirname, "fixtures/extracted/extracted-2026-12-25-aaaaaaaaaaaa.sqlite");
 const PAPER = "doi:10.1/x";
 const realRoot = process.env.REWIRE_DATA_ROOT;
 
@@ -61,7 +61,7 @@ describe("extracted pipeline data", () => {
     const all = extractedPapers({}) as any;
     expect(all.total).toBe(2);
     expect(all.papers.map((p: any) => p.work_id)).toEqual(["doi:10.1/Other_Paper", PAPER]);
-    expect(all.papers[1].stages).toEqual(["archive", "mentions", "extract", "read", "cast", "link", "records", "compare"]);
+    expect(all.papers[1].stages).toEqual(["archive", "mentions", "extract", "read", "cast", "link", "records", "compare", "rows"]);
     expect((extractedPapers({ query: "second" }) as any).papers).toMatchObject([{ work_id: "doi:10.1/Other_Paper", title: "Second" }]);
     expect((extractedPapers({ query: "100%_" }) as any).total).toBe(0);
     expect((extractedPapers({ limit: 1, offset: 1 }) as any).papers).toHaveLength(1);
@@ -82,6 +82,32 @@ describe("extracted pipeline data", () => {
     expect((extractedRows({ table: "made_by", work_id: PAPER }) as any).total).toBeGreaterThan(5);
     expect((extractedRows({ table: "value", limit: 2, offset: 3 }) as any).rows).toHaveLength(1);
     expect(extractedRows({ table: "sqlite_master" as never })).toMatchObject({ error: expect.stringContaining("Unknown table") });
+  });
+
+  it("reads the names counted over all papers and the rows of a schema", () => {
+    useRoot(true);
+    const names = extractedRows({ table: "corpus_name", work_id: PAPER }) as any;
+    expect(names.rows.map((r: any) => [r.key, r.name, r.papers, r.held])).toEqual([["modela", "Model  A", 3, 1], ["proteindatabank", "PDB", 2, 0]]);
+    expect((extractedRows({ table: "corpus_holds" }) as any).rows).toMatchObject([{ key: "modela", record: "model-a" }]);
+    expect((extractedRows({ table: "corpus_short", text: "pdb" }) as any).rows).toMatchObject([{ short: "pdb", key: "proteindatabank" }]);
+    // a mention carries the key its name is counted under
+    expect((extractedRows({ table: "mention", text: "proteindatabank" }) as any).total).toBeGreaterThan(1);
+    expect((extractedRows({ table: "row", work_id: PAPER }) as any).rows).toMatchObject([
+      { schema: "scores", table: "score", fields: { value: "0.91", data: "Set F" }, not_from_a_cell: { data: "figure" } }]);
+    expect((extractedRows({ table: "value", text: "100%_" }) as any).total).toBe(0);
+  });
+
+  it("still reads a file written before the later tables existed", () => {
+    const root = useRoot(true);
+    const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+    const db = new DatabaseSync(path.join(root, "extracted", path.basename(FIXTURE)));
+    db.exec("DROP TABLE corpus_name; DROP TABLE row");
+    db.close();
+    const info = extractedInfo() as any;
+    expect(Object.keys(info.tables)).not.toContain("corpus_name");
+    expect(info.tables.corpus_holds.rows).toBe(1);
+    expect(extractedRows({ table: "row" })).toMatchObject({ error: expect.stringContaining("before the 'row' table existed") });
+    expect((extractedRows({ table: "value" }) as any).total).toBe(4);
   });
 
   it("finds a name across papers", () => {

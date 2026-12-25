@@ -131,6 +131,8 @@ export function lockFor(previous, { releaseId, revision, manifest, receipt, asse
     schema_version: previous.schema_version, repository: REPOSITORY, revision,
     manifest_sha256: sha256(manifest), release_id: releaseId,
     serving: { tag: `serving/${releaseId}`, file: receipt.file, sha256: receipt.sha256, ...(assets ? { website_assets: true } : {}) },
+    // The extracted-data pin is its own asset and does not change with a data release.
+    ...(previous.extracted ? { extracted: previous.extracted } : {}),
   };
   verifyServing(lock);
   return lock;

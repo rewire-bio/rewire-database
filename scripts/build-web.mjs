@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { verifyServing } from './fetch-serving-data.mjs';
+import { verifyExtracted, verifyServing } from './fetch-serving-data.mjs';
 
 // The production image: Next's standalone server, its static assets and public
 // files, plus the pinned release under data/: the prepared SQLite file that
@@ -21,9 +21,12 @@ const MAX_FILE_BYTES = 50 * 1024 ** 2;
 /** Checkout files the pages read, by destination. The prepared file holds everything else. */
 export function renderFiles(lock, root) {
   const serving = verifyServing(lock);
+  const extracted = verifyExtracted(lock);
   const releases = path.join(root, 'data/omics/releases');
   return [
     'benchmark-data.lock.json', 'website/manifest.json', `serving/${serving.file}`,
+    // The pipeline's extracted data, when pinned: read only by /mcp, never by a page.
+    ...(extracted ? [`extracted/${extracted.file}`] : []),
     'public/omics/manifest.json', 'public/omics/refresh.json', `public/omics/coverage/${lock.release_id}.json`,
     'data/benchmark-literature/papers.json', 'data/benchmark-literature/results.csv', 'data/omics/scope-audit.jsonl',
     'data/benchmark-runs/mfass-v2.json',
@@ -88,7 +91,7 @@ export function verifyStandalone(output, lock) {
       if (!expected.has(name)) throw new Error(`Unexpected release file in the image: ${name}`);
       continue;
     }
-    if (/(^|\/)(public\/omics|data\/omics|workbench|serving)\//.test(name) || /(^|\/)(catalogue|benchmark-data\.lock)\.json$/.test(name) || name.endsWith('.sqlite'))
+    if (/(^|\/)(public\/omics|data\/omics|workbench|serving|extracted)\//.test(name) || /(^|\/)(catalogue|benchmark-data\.lock)\.json$/.test(name) || name.endsWith('.sqlite'))
       throw new Error(`Release data must ship only under ${DATA}/: ${name}`);
     if (size > MAX_FILE_BYTES) throw new Error(`Unexpectedly large frontend file: ${name} (${size} bytes)`);
   }
@@ -97,6 +100,17 @@ export function verifyStandalone(output, lock) {
   if (JSON.stringify(embedded) !== JSON.stringify(lock)) throw new Error('Embedded lock differs from the checkout lock');
   const digest = crypto.createHash('sha256').update(fs.readFileSync(path.join(output, serving))).digest('hex');
   if (digest !== lock.serving.sha256) throw new Error(`Prepared release file ${digest} differs from the lock`);
+  const extracted = verifyExtracted(lock);
+  if (extracted) {
+    const hash = crypto.createHash('sha256');
+    const file = fs.openSync(path.join(output, DATA, 'extracted', extracted.file), 'r');
+    try {
+      const chunk = Buffer.alloc(1 << 20);
+      for (let read; (read = fs.readSync(file, chunk)) > 0;) hash.update(chunk.subarray(0, read));
+    } finally { fs.closeSync(file); }
+    const found = hash.digest('hex');
+    if (found !== extracted.sha256) throw new Error(`Extracted data file ${found} differs from the lock`);
+  }
   if (!files.includes('server.js') || !files.includes(ENTRYPOINT) ||
       !files.some(name => name.startsWith('.next/static/'))) throw new Error('Incomplete standalone frontend');
   for (const module of RUNTIME_MODULES)

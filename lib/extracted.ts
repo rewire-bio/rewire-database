@@ -25,8 +25,16 @@ export const EXTRACTED_TABLES = {
   member: "a system a paper evaluates, with its printed spellings",
   data: "a benchmark, dataset or named part a paper reports results on",
   comparison: "the pipeline's records for a paper against the stored ones",
+  row: "a row a schema file's table was filled with from a paper: fields as printed, with their addresses",
   made_by: "what made a stage version: commit, settings and contract",
+  corpus_name: "a tagged name counted over every paper: its key, the spelling printed most, kind, papers, mentions, and whether a record holds it",
+  corpus_holds: "a spelling a stored record holds, by the key names are counted under",
+  corpus_short: "a short form papers define with one long form, and the key it is counted under",
 } as const;
+/** Tables counted over all papers: their rows belong to no one paper. */
+const ACROSS_PAPERS = new Set<string>(["made_by", "corpus_name", "corpus_holds", "corpus_short"]);
+/** Tables a file written before they existed may lack; such a file is still read. */
+const LATER_TABLES = new Set<string>(["row", "corpus_name", "corpus_holds", "corpus_short"]);
 export type ExtractedTable = keyof typeof EXTRACTED_TABLES;
 
 type Row = Record<string, unknown>;
@@ -62,6 +70,9 @@ function open(): Database | null {
   return db;
 }
 
+const holds = (db: Database, table: string) =>
+  !LATER_TABLES.has(table) || !!db.prepare("SELECT 1 AS n FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
+
 export const NOT_PUBLISHED = {
   available: false,
   message: "No extracted pipeline data is published with this deployment yet. The released records are available through the other tools.",
@@ -86,7 +97,7 @@ export function extractedInfo() {
   const db = open();
   if (!db) return NOT_PUBLISHED;
   const meta = Object.fromEntries(db.prepare("SELECT key, value FROM meta").all().map((r) => [String(r.key), r.value]));
-  const tables = Object.fromEntries(Object.entries(EXTRACTED_TABLES).map(([name, what]) =>
+  const tables = Object.fromEntries(Object.entries(EXTRACTED_TABLES).filter(([name]) => holds(db, name)).map(([name, what]) =>
     [name, { rows: Number(db.prepare(`SELECT count(*) AS n FROM "${name}"`).get()?.n ?? 0), what }]));
   return { available: true, ...meta, tables, made_by: db.prepare("SELECT * FROM made_by ORDER BY stage, version").all().map(row) };
 }
@@ -111,12 +122,22 @@ export function extractedRows({ table, work_id, text = "", limit, offset }:
   const db = open();
   if (!db) return NOT_PUBLISHED;
   if (!Object.hasOwn(EXTRACTED_TABLES, table)) return { error: `Unknown table '${table}'. Tables: ${Object.keys(EXTRACTED_TABLES).join(", ")}` };
+  if (!holds(db, table)) return { error: `The published file was written before the '${table}' table existed.` };
   const { limit: n, offset: skip } = page(limit, offset);
-  const all = db.prepare(`SELECT * FROM "${table}" ${work_id && table !== "made_by" ? "WHERE lower(work_id) = lower(?)" : ""} ORDER BY rowid`)
-    .all(...(work_id && table !== "made_by" ? [work_id] : []));
+  // Filtered and paged in SQL: a table can hold tens of thousands of rows.
+  const columns = db.prepare(`SELECT name FROM pragma_table_info('${table}')`).all().map((r) => `"${String(r.name)}"`);
+  const where: string[] = [];
+  const args: string[] = [];
+  if (work_id && !ACROSS_PAPERS.has(table)) { where.push("lower(work_id) = lower(?)"); args.push(work_id); }
   const want = text.trim().toLowerCase();
-  const kept = want ? all.filter((r) => Object.values(r).some((value) => String(value ?? "").toLowerCase().includes(want))) : all;
-  return { available: true, table, total: kept.length, limit: n, offset: skip, rows: kept.slice(skip, skip + n).map(row) };
+  if (want) {
+    where.push(`lower(${columns.map((c) => `coalesce(${c}, '')`).join(" || ' ' || ")}) LIKE ? ESCAPE '\\'`);
+    args.push(`%${want.replace(/[\\%_]/g, "\\$&")}%`);
+  }
+  const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
+  const total = Number(db.prepare(`SELECT count(*) AS n FROM "${table}" ${clause}`).get(...args)?.n ?? 0);
+  const rows = db.prepare(`SELECT * FROM "${table}" ${clause} ORDER BY rowid LIMIT ? OFFSET ?`).all(...args, n, skip).map(row);
+  return { available: true, table, total, limit: n, offset: skip, rows };
 }
 
 export function extractedNames({ text, kind, limit, offset }: { text: string; kind?: string; limit?: number; offset?: number }) {

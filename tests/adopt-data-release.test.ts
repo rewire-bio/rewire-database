@@ -39,6 +39,9 @@ describe("data release adoption", () => {
       manifest_sha256: crypto.createHash("sha256").update(manifest).digest("hex"), release_id: releaseId,
       serving: { tag: `serving/${releaseId}`, file: receipt.file, sha256: receipt.sha256 },
     });
+    // the extracted-data pin is an asset of its own and stays through a data release
+    const extracted = { tag: "extracted/2026-12-25-aaaaaaaaaaaa", file: "extracted-2026-12-25-aaaaaaaaaaaa.sqlite", sha256: "e".repeat(64) };
+    expect(lockFor({ ...lock, extracted }, { releaseId, revision, manifest, receipt }).extracted).toEqual(extracted);
     expect(() => lockFor(lock, { releaseId, revision, manifest: Buffer.from('{"release_id":"2026-10-07-aaaaaaaaaaaa"}'), receipt })).toThrow("manifest");
     expect(() => lockFor(lock, { releaseId, revision, manifest, receipt: { ...receipt, release_id: "2026-10-07-aaaaaaaaaaaa" } })).toThrow("receipt");
   });

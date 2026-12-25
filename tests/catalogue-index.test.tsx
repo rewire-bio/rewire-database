@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { parseCatalogue, recordHref } from "../lib/omics";
 import { catalogueIndexPaths, indexRecords, indexMetadata, MODEL_PAGE_SIZE, modelPageCount, modelIndexHref, validModelPage, withoutVerifiedAliases } from "../lib/catalogue-index";
 import { createCatalogueQuery } from "../shared/omics/catalogue-query";
+import { liveRecordPageSource } from "../lib/record-pages";
 import StaticIndex from "../components/catalogue/StaticIndex";
 const catalogue = parseCatalogue(JSON.parse(fs.readFileSync("public/omics/catalogue.json").toString()));
 vi.mock("next/navigation", () => ({ usePathname: () => "/models/" }));
@@ -53,15 +54,17 @@ describe("static catalogue indexes", () => {
   });
   it("lists and counts the same records as the database search, leaving verified aliases out", () => {
     const query = createCatalogueQuery(catalogue);
+    // The site's own check, not one of the shared query's: a data release may drop what only the site calls.
+    const verified = liveRecordPageSource(query).verifiedAssociation;
     const counts = query.release().facets.counts;
     for (const kind of ["model", "benchmark"] as const) {
-      const listed = indexRecords(withoutVerifiedAliases(catalogue.records, query.association), kind);
+      const listed = indexRecords(withoutVerifiedAliases(catalogue.records, verified), kind);
       expect(listed.length).toBe(counts[kind]);
     }
-    const alias = catalogue.records.find((record) => record.kind === "model" && record.links.some((link) => link.relation === "alias_of" && query.association(record.id, "alias_of", link.target_id)));
-    if (alias) expect(withoutVerifiedAliases(catalogue.records, query.association)).not.toContain(alias);
+    const alias = catalogue.records.find((record) => record.kind === "model" && record.links.some((link) => link.relation === "alias_of" && verified(record.id, "alias_of", link.target_id)));
+    if (alias) expect(withoutVerifiedAliases(catalogue.records, verified)).not.toContain(alias);
     const unverified = { ...indexRecords(catalogue.records, "model")[0], id: "unverified-alias", links: [{ relation: "alias_of", target_id: indexRecords(catalogue.records, "model")[1].id }] };
-    expect(withoutVerifiedAliases([...catalogue.records, unverified], query.association)).toContain(unverified);
+    expect(withoutVerifiedAliases([...catalogue.records, unverified], verified)).toContain(unverified);
   });
   it("links both indexes from primary navigation in initial HTML", () => {
     const html = renderToStaticMarkup(<Header />);

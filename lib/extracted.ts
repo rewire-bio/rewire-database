@@ -33,11 +33,12 @@ export const EXTRACTED_TABLES = {
   corpus_holds: "a spelling a stored record holds, by the key names are counted under",
   corpus_short: "a short form papers define with one long form, and the key it is counted under",
   same_name: "a spelling the rows of a schema print (printed) and the name its group goes by (entity): the curation run said they denote one thing, and why",
+  corpus_same: "a spelling counted across papers (key) and the name its group goes by (entity): the whole-corpus pass said they denote one thing, and why",
 } as const;
 /** Tables counted over all papers: their rows belong to no one paper. */
-const ACROSS_PAPERS = new Set<string>(["made_by", "corpus_name", "corpus_holds", "corpus_short", "same_name"]);
+const ACROSS_PAPERS = new Set<string>(["made_by", "corpus_name", "corpus_holds", "corpus_short", "same_name", "corpus_same"]);
 /** Tables a file written before they existed may lack; such a file is still read. */
-const LATER_TABLES = new Set<string>(["archive_work", "archive_file", "row", "corpus_name", "corpus_holds", "corpus_short", "same_name"]);
+const LATER_TABLES = new Set<string>(["archive_work", "archive_file", "row", "corpus_name", "corpus_holds", "corpus_short", "same_name", "corpus_same"]);
 export type ExtractedTable = keyof typeof EXTRACTED_TABLES;
 
 type Row = Record<string, unknown>;
@@ -47,12 +48,39 @@ interface Database { prepare(sql: string): Statement; close(): void }
 // Loaded at runtime so bundlers never try to resolve the built-in.
 const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
 
+let cachedFile: { root: string; pinRaw: string; file: string | null } | undefined;
+
+function pinnedExtractedName(): string | null {
+  try {
+    const raw = process.env.REWIRE_DATA_PIN ?? fs.readFileSync(dataPath("benchmark-data.lock.json"), "utf8");
+    const parsed = JSON.parse(raw) as { extracted?: { file?: unknown } };
+    const name = typeof parsed?.extracted?.file === "string" ? parsed.extracted.file : "";
+    return EXTRACTED_FILE.test(name) ? name : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The one extracted-data file of this deployment, or null when none is published with it. */
 export function extractedFile(): string | null {
+  const root = process.env.REWIRE_DATA_ROOT || process.cwd();
+  const pinRaw = process.env.REWIRE_DATA_PIN ?? "";
+  if (cachedFile && cachedFile.root === root && cachedFile.pinRaw === pinRaw) return cachedFile.file;
   const directory = dataPath(EXTRACTED_DIRECTORY);
-  if (!fs.existsSync(directory)) return null;
+  if (!fs.existsSync(directory)) {
+    cachedFile = { root, pinRaw, file: null };
+    return null;
+  }
+  const pinned = pinnedExtractedName();
+  if (pinned && fs.existsSync(`${directory}/${pinned}`)) {
+    const resolved = `${directory}/${pinned}`;
+    cachedFile = { root, pinRaw, file: resolved };
+    return resolved;
+  }
   const names = fs.readdirSync(directory).filter((name) => EXTRACTED_FILE.test(name)).sort();
-  return names.length ? `${directory}/${names[names.length - 1]}` : null;
+  const resolved = names.length ? `${directory}/${names[names.length - 1]}` : null;
+  cachedFile = { root, pinRaw, file: resolved };
+  return resolved;
 }
 
 let cached: { file: string; db: Database } | undefined;
@@ -93,9 +121,8 @@ const row = (found: Row): Row => Object.fromEntries(Object.entries(found).map(([
  * A schema row with `same_as`: for each field whose printed text the curation run grouped with other
  * spellings, the name the group goes by. Matched as the file states it, by exact text within the schema.
  */
-function named(db: Database, found: Row): Row {
+function named(entity: Statement, found: Row): Row {
   const fields = found.fields && typeof found.fields === "object" ? Object.entries(found.fields as Row) : [];
-  const entity = db.prepare("SELECT entity, kind FROM same_name WHERE schema = ? AND printed = ? ORDER BY rowid LIMIT 1");
   const same = fields.flatMap(([field, value]) => {
     const group = typeof value === "string" ? entity.get(String(found.schema), value) : undefined;
     return group ? [[field, { entity: group.entity, kind: group.kind }]] : [];
@@ -146,17 +173,24 @@ export function extractedRows({ table, work_id, text = "", limit, offset }:
   const where: string[] = [];
   const args: string[] = [];
   if (work_id && !ACROSS_PAPERS.has(table)) { where.push("lower(work_id) = lower(?)"); args.push(work_id); }
-  const want = text.trim().toLowerCase();
-  if (want) {
-    where.push(`lower(${columns.map((c) => `coalesce(${c}, '')`).join(" || ' ' || ")}) LIKE ? ESCAPE '\\'`);
-    args.push(`%${want.replace(/[\\%_]/g, "\\$&")}%`);
+  const words = text.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length) {
+    const haystack = `lower(${columns.map((c) => `coalesce(${c}, '')`).join(" || ' ' || ")})`;
+    for (const word of words) {
+      where.push(`${haystack} LIKE ? ESCAPE '\\'`);
+      args.push(`%${word.replace(/[\\%_]/g, "\\$&")}%`);
+    }
   }
   const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
   const total = Number(db.prepare(`SELECT count(*) AS n FROM "${table}" ${clause}`).get(...args)?.n ?? 0);
   // Counted names come most-printed first: by key the list opens with stray numbers.
   const order = table === "corpus_name" ? "papers DESC, mentions DESC, key" : "rowid";
   const rows = db.prepare(`SELECT * FROM "${table}" ${clause} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...args, n, skip).map(row);
-  return { available: true, table, total, limit: n, offset: skip, rows: table === "row" && holds(db, "same_name") ? rows.map((r) => named(db, r)) : rows };
+  if (table === "row" && holds(db, "same_name")) {
+    const entity = db.prepare("SELECT entity, kind FROM same_name WHERE schema = ? AND printed = ? ORDER BY rowid LIMIT 1");
+    return { available: true, table, total, limit: n, offset: skip, rows: rows.map((r) => named(entity, r)) };
+  }
+  return { available: true, table, total, limit: n, offset: skip, rows };
 }
 
 export function extractedNames({ text, kind, limit, offset }: { text: string; kind?: string; limit?: number; offset?: number }) {

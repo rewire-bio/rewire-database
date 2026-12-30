@@ -307,6 +307,13 @@ function useCaseSlugs(catalogue: CatalogueSnapshot): string[] {
 
 /** The sitemap lists exactly the indexable canonical pages of the pinned release. */
 function checkSitemapInventory(catalogue: CatalogueSnapshot, urls: Set<string>) {
+  const verified = liveRecordPageSource(createCatalogueQuery(catalogue)).verifiedAssociation;
+  const nonExcludedModels = catalogue.records.filter((record) => record.kind === "model" && record.status !== "excluded");
+  const nonAliasModels = withoutVerifiedAliases(nonExcludedModels, verified);
+  const keptModelIds = new Set(nonAliasModels.map((record) => record.id));
+  const aliasModelIds = new Set(
+    nonExcludedModels.filter((record) => !keptModelIds.has(record.id)).map((record) => record.id),
+  );
   const expected = new Set([
     "/", "/runs/mfass-v2/", "/evidence/", "/evidence/intake/", "/agents/", "/agents/api/", "/coverage/", "/updates/", "/licence/", "/independence/", "/use-cases/", "/models/reach/",
     ...PRIMARY_USE_CASE_PATHS,
@@ -314,8 +321,8 @@ function checkSitemapInventory(catalogue: CatalogueSnapshot, urls: Set<string>) 
     ...getResearch(catalogue).investigations.map((report) => `/investigations/${report.id}/`),
     "/contested/", ...contestedPaths(),
     ...useCaseSlugs(catalogue).map((slug) => `/use-cases/${slug}/`),
-    ...catalogueIndexPaths(withoutVerifiedAliases(catalogue.records, liveRecordPageSource(createCatalogueQuery(catalogue)).verifiedAssociation)),
-    ...catalogue.records.filter(recordIsIndexable).map(recordHref),
+    ...catalogueIndexPaths(nonAliasModels),
+    ...catalogue.records.filter((record) => recordIsIndexable(record) && !aliasModelIds.has(record.id)).map(recordHref),
   ].map((pathname) => ORIGIN + pathname));
   assert.deepEqual([...urls].filter((url) => !expected.has(url)), [], "Unexpected sitemap URLs");
   assert.deepEqual([...expected].filter((url) => !urls.has(url)), [], "Missing sitemap URLs");

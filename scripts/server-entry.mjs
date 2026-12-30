@@ -52,6 +52,17 @@ export function prepareOrigin(env = process.env) {
   if (!manifestFile) throw new Error('Pinned producer manifest unavailable');
   downloadLocations(pin, fs.readFileSync(manifestFile)); // Verifies digest, release and every download mapping.
   checkPrepared(path.join(root, 'serving', pin.serving.file), pin);
+  if (pin.extracted?.file) {
+    const extractedPath = path.join(root, 'extracted', pin.extracted.file);
+    if (fs.existsSync(extractedPath)) {
+      const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+      const db = new DatabaseSync(extractedPath, { readOnly: true });
+      try {
+        const version = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value;
+        if (version !== '1') throw new Error(`Unsupported extracted schema ${String(version)}`);
+      } finally { db.close(); }
+    }
+  }
   const releaseManifest = fs.readFileSync(path.join(root, 'public/omics/manifest.json'));
   if (JSON.parse(releaseManifest.toString('utf8')).release_id !== pin.release_id) throw new Error('Release manifest differs from the data pin');
   if (env.REWIRE_DEPLOYMENT_RECEIPT) checkReceipt(JSON.parse(env.REWIRE_DEPLOYMENT_RECEIPT), pin, frontend, releaseManifest);

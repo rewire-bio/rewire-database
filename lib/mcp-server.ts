@@ -566,15 +566,27 @@ export async function handleMcpRequest(request: Request): Promise<Response> {
       });
     }
 
-    const output = tool.run(args.data);
-    return jsonResponse({
-      jsonrpc: "2.0",
-      id,
-      result: {
-        content: [{ type: "text", text: JSON.stringify(output, null, 2) }],
-        structuredContent: output,
-      },
-    });
+    try {
+      const output = await Promise.resolve(tool.run(args.data));
+      return jsonResponse({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          content: [{ type: "text", text: JSON.stringify(output, null, 2) }],
+          structuredContent: output,
+        },
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return jsonResponse({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          isError: true,
+          content: [{ type: "text", text: `Tool ${tool.name} failed: ${message}` }],
+        },
+      });
+    }
   }
 
   return rpcError(id, -32601, `Method not found: ${method}`);

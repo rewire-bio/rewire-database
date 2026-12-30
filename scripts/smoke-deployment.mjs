@@ -99,6 +99,9 @@ export async function smokeDeployment(origin, { request = fetch, log = console.l
     const api = await (await get(`/api/v1/models/?limit=1&release_id=${release}`, 'json')).json();
     assert.equal(api.release?.id, release, 'JSON API and HTML release must match');
     assert.ok(Array.isArray(api.data) && api.data.length === 1, 'JSON API must list models');
+    // The hosted read-only MCP endpoint must answer directly with matching release_id.
+    const mcp = await (await get('/mcp/', 'json')).json();
+    assert.equal(mcp.release_id, release, 'MCP and HTML release must match');
   }
   // Result and evaluation pages render on request from prepared page documents.
   for (const kind of ['result', 'evaluation']) {

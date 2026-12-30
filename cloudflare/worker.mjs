@@ -35,7 +35,8 @@ async function frontend(request, env, ctx, url) {
     const hit = await caches.default.match(cacheKey(request, observed.identity)).catch(() => undefined);
     if (hit) return browserResponse(hit, url.pathname, "HIT");
   }
-  const upstream = new URL(url.pathname + url.search, origin);
+  const upstreamPath = url.pathname === "/mcp" ? "/mcp/" : url.pathname;
+  const upstream = new URL(upstreamPath + url.search, origin);
   const forwarded = new Request(upstream, request);
   forwarded.headers.delete("host");
   // Download redirects, public APIs, and read-only MCP need no credentials; never pass them along.

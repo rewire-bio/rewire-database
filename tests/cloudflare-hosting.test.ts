@@ -95,7 +95,7 @@ describe("independent Cloudflare frontend", () => {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
     }), env);
     const [upstream] = fetcher.mock.calls[0] as unknown as [Request];
-    expect(upstream.url).toBe(`${ORIGIN}/mcp`);
+    expect(upstream.url).toBe(`${ORIGIN}/mcp/`);
     expect(upstream.headers.has("cookie")).toBe(false);
     expect(upstream.headers.has("authorization")).toBe(false);
     expect(response.status).toBe(200);

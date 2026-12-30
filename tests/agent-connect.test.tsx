@@ -97,8 +97,8 @@ describe("connect your agent", () => {
   });
 
   it("publishes the hosted read-only /mcp connection on /agents and in text guides", () => {
-    expect(MCP_ENDPOINT).toBe("https://benchmarks.rewirebio.io/mcp");
-    expect(claudeHostedMcpAdd()).toBe("claude mcp add --transport http rewire-benchmark-database https://benchmarks.rewirebio.io/mcp");
+    expect(MCP_ENDPOINT).toBe("https://benchmarks.rewirebio.io/mcp/");
+    expect(claudeHostedMcpAdd()).toBe("claude mcp add --transport http rewire-benchmark-database https://benchmarks.rewirebio.io/mcp/");
     expect(JSON.parse(hostedMcpJson()).mcpServers["rewire-benchmark-database"]).toEqual({ type: "http", url: MCP_ENDPOINT });
     const page = renderToStaticMarkup(<AgentsPage />);
     expect(page).toContain("Hosted MCP (no install)");

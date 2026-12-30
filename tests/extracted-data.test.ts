@@ -50,8 +50,8 @@ describe("extracted pipeline data", () => {
     const info = extractedInfo() as Record<string, any>;
     expect(info).toMatchObject({ available: true, schema_version: "1", head: "a".repeat(40), quote_limit: "300" });
     expect(info.what).toContain("Separate from the released records");
-    // every table but the one this file was written before
-    expect(Object.keys(info.tables)).toEqual(Object.keys(EXTRACTED_TABLES).filter((name) => !["same_name", "archive_work", "archive_file"].includes(name)));
+    // every table but the ones this file was written before
+    expect(Object.keys(info.tables)).toEqual(Object.keys(EXTRACTED_TABLES).filter((name) => !["same_name", "archive_work", "archive_file", "corpus_same"].includes(name)));
     expect(info.tables.value.rows).toBe(4);
     expect(info.tables.record.rows).toBe(2);
     expect(info.made_by.map((r: any) => r.stage)).toContain("extract");

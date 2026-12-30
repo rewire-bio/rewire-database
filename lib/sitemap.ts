@@ -27,6 +27,13 @@ export function sitemapEntries(): SitemapEntry[] {
   const useCases = catalogue.coverage.use_cases
     ? query.recordsOfKind("use_case").filter((record) => record.status !== "excluded").map((record) => String(record.attributes.slug)).sort()
     : [];
+  const nonAliasModels = indexSource(query, "model");
+  const keptModelIds = new Set(nonAliasModels.map((record) => record.id));
+  const aliasModelIds = new Set(
+    (query.recordsOfKind("model") as { id: string; status: string }[])
+      .filter((record) => record.status !== "excluded" && !keptModelIds.has(record.id))
+      .map((record) => record.id),
+  );
   const paths: string[] = [
     "/",
     "/runs/mfass-v2/",
@@ -42,8 +49,8 @@ export function sitemapEntries(): SitemapEntry[] {
     "/models/reach/",
     ...PRIMARY_USE_CASE_PATHS,
     ...useCases.map((slug) => `/use-cases/${slug}/`),
-    ...catalogueIndexPaths(indexSource(query, "model")),
-    ...query.recordIds().filter(recordIsIndexable).map(recordHref),
+    ...catalogueIndexPaths(nonAliasModels),
+    ...query.recordIds().filter((record) => recordIsIndexable(record) && !aliasModelIds.has(record.id)).map(recordHref),
     "/investigations/",
     ...query.research().investigations.map((report) => `/investigations/${report.id}/`),
     "/contested/",

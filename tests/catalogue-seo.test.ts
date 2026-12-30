@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import { recordSearchMetadata, recordIsIndexable } from "../lib/catalogue-seo";
 import { parseCatalogue, recordHref, type OmicsRecord } from "../lib/omics";
 import { sitemapEntries } from "../lib/sitemap";
+import { buildCatalogue } from "../lib/catalogue-build";
+import { indexSource } from "../lib/catalogue-index";
 import robots, { AI_BOT_USER_AGENTS } from "../app/robots";
 
 vi.mock("node:fs", async (importOriginal) => {
@@ -203,6 +205,13 @@ describe("record search metadata", () => {
     const release = fs.readFileSync("public/omics/catalogue.json").toString("utf8");
     const catalogue = parseCatalogue(JSON.parse(release));
     const entries = sitemapEntries();
+    const { query } = buildCatalogue();
+    const keptModelIds = new Set(indexSource(query, "model").map((item) => item.id));
+    const aliasModelIds = new Set(
+      catalogue.records
+        .filter((item) => item.kind === "model" && item.status !== "excluded" && !keptModelIds.has(item.id))
+        .map((item) => item.id),
+    );
     const paths = new Set(entries.map((entry) => `https://benchmarks.rewirebio.io${entry.path}`));
     for (const item of catalogue.records) {
       const metadata = recordSearchMetadata(item, catalogue.records);
@@ -211,7 +220,7 @@ describe("record search metadata", () => {
         /\{"|\[object Object\]/,
       );
       expect(paths.has(metadata.alternates.canonical), item.id).toBe(
-        recordIsIndexable(item),
+        recordIsIndexable(item) && !aliasModelIds.has(item.id),
       );
       expect(metadata.robots.index, item.id).toBe(
         ["model", "method", "pipeline", "service", "benchmark", "task", "dataset"].includes(item.kind),

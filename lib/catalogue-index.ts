@@ -22,7 +22,10 @@ export function indexSource(
   query: { recordsOfKind(kind: string): unknown[]; verifiedAssociation(subject: string, relation: string, target: string): boolean },
   kind: IndexKind,
 ) {
-  return withoutVerifiedAliases(query.recordsOfKind(kind) as OmicsRecord[], query.verifiedAssociation);
+  return withoutVerifiedAliases(
+    (query.recordsOfKind(kind) as OmicsRecord[]).filter((record) => record.status !== "excluded"),
+    query.verifiedAssociation,
+  );
 }
 
 /** Exact entity kinds only: configurations, tasks and protocols remain separate. */

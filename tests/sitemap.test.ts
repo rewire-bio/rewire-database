@@ -36,6 +36,17 @@ describe("chunked sitemap", () => {
       expect(entry.lastModified).toBe(releaseDate);
     }
   });
+  it("excludes verified alias_of model records from the sitemap", async () => {
+    const { buildCatalogue } = await import("../lib/catalogue-build");
+    const { query } = buildCatalogue();
+    const models = query.recordsOfKind("model").filter((record) => record.status !== "excluded");
+    const verifiedAlias = models.find((record) =>
+      record.links.some((link) => link.relation === "alias_of" && models.some((t) => t.id === link.target_id) && query.verifiedAssociation(record.id, "alias_of", link.target_id)));
+    if (verifiedAlias) {
+      const paths = new Set(sitemapEntries().map((entry) => entry.path));
+      expect(paths.has(`/database/model/${encodeURIComponent(verifiedAlias.id)}/`)).toBe(false);
+    }
+  });
   it("lists only landing pages, never single results, evaluations, configurations or sources", () => {
     const kinds = new Set(sitemapEntries().flatMap(({ path }) => /^\/database\/([^/]+)\//.exec(path)?.[1] ?? []));
     for (const thin of ["result", "evaluation", "configuration", "source", "protocol", "dataset_subset", "baseline", "evaluator", "claim", "use_case"])

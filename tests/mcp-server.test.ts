@@ -140,4 +140,31 @@ describe("hosted read-only /mcp server", () => {
     const missingBoard = await callTool("get_use_case_board", { slug: "does-not-exist" });
     expect(missingBoard.result.structuredContent?.error).toContain("No cross-study board found");
   });
+
+  it("returns an MCP error result instead of throwing when a tool throws", async () => {
+    const { extractedInfo } = await import("../lib/extracted");
+    void extractedInfo;
+    const realRoot = process.env.REWIRE_DATA_ROOT;
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-bad-extracted-"));
+    fs.mkdirSync(path.join(root, "extracted"));
+    const dbPath = path.join(root, "extracted", "extracted-2026-12-25-cccccccccccc.sqlite");
+    const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+    const db = new DatabaseSync(dbPath);
+    db.exec("CREATE TABLE meta(key, value); INSERT INTO meta VALUES ('schema_version', '999')");
+    db.close();
+    process.env.REWIRE_DATA_ROOT = root;
+    try {
+      const res = await callTool("extracted_data_info");
+      expect(res.result.isError).toBe(true);
+      expect(res.result.content[0].text).toContain("Tool extracted_data_info failed:");
+      expect(res.result.content[0].text).toContain("schema 999");
+    } finally {
+      if (realRoot === undefined) delete process.env.REWIRE_DATA_ROOT;
+      else process.env.REWIRE_DATA_ROOT = realRoot;
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

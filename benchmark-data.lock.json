@@ -11,8 +11,8 @@
     "website_assets": true
   },
   "extracted": {
-    "tag": "extracted/2026-12-25-e2a1442027cc",
-    "file": "extracted-2026-12-25-e2a1442027cc.sqlite",
-    "sha256": "e2a1442027cca51cf41338938526e95dcfe200669cc6db9d74d838f4d625499e"
+    "tag": "extracted/2026-12-30-0d98d17b78bb",
+    "file": "extracted-2026-12-30-0d98d17b78bb.sqlite",
+    "sha256": "0d98d17b78bbc52904652d4d471799956931c84c52fe1435df364ca0936c4a7a"
   }
 }

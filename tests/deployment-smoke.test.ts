@@ -10,6 +10,7 @@ function fixture(breakPath?: string) {
     const path = url.pathname;
     if (path === breakPath) return new Response("Unavailable", { status: 503 });
     if (path.startsWith("/api/v1/")) return Response.json({ release: { id: url.searchParams.get("release_id") }, data: [{ id: "model-example" }] });
+    if (path === "/mcp/") return Response.json({ release_id: release });
     if (path.startsWith("/api/")) {
       const input = JSON.parse(url.searchParams.get("input")!);
       return Response.json({ result: { data: { release_id: release, items: [{ kind: input.kind, name: input.kind === 'model' ? 'AlphaGenome' : 'Example benchmark', id: `${input.kind}-example` }] } } });
@@ -143,7 +144,7 @@ describe('independent frontend smoke', () => {
     const f = independentFixture();
     await smokeDeployment('https://example.test', { ...f, independentFrontend: true, log: vi.fn() });
     const urls = f.request.mock.calls.map(([url]) => new URL(String(url))).filter(url => url.hostname === 'example.test');
-    const pages = urls.filter(url => url.pathname === '/' || url.pathname.endsWith('/') && !url.pathname.startsWith('/api/'));
+    const pages = urls.filter(url => url.pathname === '/' || url.pathname.endsWith('/') && !url.pathname.startsWith('/api/') && !url.pathname.startsWith('/mcp/'));
     const nonces = new Set(pages.map(url => url.searchParams.get('verify')));
     expect(pages.length).toBeGreaterThan(5);
     expect(nonces.size).toBe(1);

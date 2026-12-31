@@ -72,8 +72,9 @@ export function extractedFile(): string | null {
     return null;
   }
   const pinned = pinnedExtractedName();
-  if (pinned && fs.existsSync(`${directory}/${pinned}`)) {
-    const resolved = `${directory}/${pinned}`;
+  if (pinned) {
+    const candidate = `${directory}/${pinned}`;
+    const resolved = fs.existsSync(candidate) ? candidate : null;
     cachedFile = { root, pinRaw, file: resolved };
     return resolved;
   }
@@ -109,13 +110,22 @@ export const NOT_PUBLISHED = {
   message: "No extracted pipeline data is published with this deployment yet. The released records are available through the other tools.",
 } as const;
 
-/** A stored field as a value: lists and objects were written as JSON text. */
-function parsed(value: unknown): unknown {
-  if (typeof value !== "string" || !/^[[{]/.test(value)) return value;
+/** Exact columns that kb/pipeline/export.py writes as JSON text (never parse free-text columns). */
+const JSON_COLUMNS = new Set([
+  "labels", "address", "records", "blocks", "printed", "evidence",
+  "source_ids", "links", "attributes", "pinned", "results", "lacking",
+  "fields", "addresses", "not_from_a_cell", "given_as_text",
+  "roles", "licences", "flags", "code_repositories", "also_known_as",
+  "contract", "settings",
+]);
+
+/** A stored JSON column parsed back into a value; plain-text columns stay untouched strings. */
+function parsed(key: string, value: unknown): unknown {
+  if (!JSON_COLUMNS.has(key) || typeof value !== "string" || !/^[[{]/.test(value)) return value;
   try { return JSON.parse(value); } catch { return value; }
 }
 
-const row = (found: Row): Row => Object.fromEntries(Object.entries(found).map(([key, value]) => [key, parsed(value)]));
+const row = (found: Row): Row => Object.fromEntries(Object.entries(found).map(([key, value]) => [key, parsed(key, value)]));
 
 /**
  * A schema row with `same_as`: for each field whose printed text the curation run grouped with other

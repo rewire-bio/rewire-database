@@ -51,6 +51,35 @@ export function servingReleases(listing) {
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
+/** Published extracted SQLite releases, oldest first by `createdAt`. */
+export function extractedReleases(listing) {
+  return listing.filter(release => /^extracted\//.test(release.tagName) && RELEASE_ID.test(release.tagName.slice(10)) && !release.isDraft)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+/** The extracted release to adopt (`latest` or an exact ID), or null when current. Never moves backwards. */
+export function chooseExtracted(releases, currentId, requested) {
+  const ids = releases.map(release => release.tagName.slice(10));
+  if (requested && requested !== 'latest') {
+    if (!ids.includes(requested)) throw new Error(`No published extracted release ${requested}`);
+    if (currentId && ids.includes(currentId) && ids.indexOf(requested) < ids.indexOf(currentId))
+      throw new Error(`${requested} is older than the pinned extracted release ${currentId}`);
+    return requested === currentId ? null : requested;
+  }
+  const newest = ids.at(-1);
+  return !newest || newest === currentId ? null : newest;
+}
+
+/** Build the `extracted` lock entry from a GitHub release view payload. */
+export function extractedPinFor(releaseId, releaseInfo) {
+  const file = `extracted-${releaseId}.sqlite`;
+  const asset = (releaseInfo?.assets ?? []).find(entry => entry.name === file);
+  const digest = String(asset?.digest ?? '').replace(/^sha256:/, '');
+  if (!asset || !/^[a-f0-9]{64}$/.test(digest))
+    throw new Error(`Extracted release extracted/${releaseId} lacks ${file} with a sha256 digest`);
+  return { tag: `extracted/${releaseId}`, file, sha256: digest };
+}
+
 /** The release to adopt, or null when the lock already has the newest. Never moves backwards. */
 export function chooseRelease(releases, current, requested) {
   const ids = releases.map(release => release.tagName.slice(8));
@@ -233,11 +262,31 @@ export async function adopt({ requested, allowWithheld = false } = {}) {
   } finally { fs.rmSync(work, { recursive: true, force: true }); }
 }
 
+export async function adoptExtracted({ requested = 'latest' } = {}) {
+  const lockFile = path.join(root, 'benchmark-data.lock.json');
+  const previous = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
+  const currentId = previous.extracted?.tag?.startsWith('extracted/') ? previous.extracted.tag.slice(10) : null;
+  const releases = extractedReleases(JSON.parse(gh('release', 'list', '--repo', REPOSITORY, '--limit', '200', '--json', 'tagName,createdAt,isDraft')));
+  const releaseId = chooseExtracted(releases, currentId, requested);
+  if (!releaseId) return { adopted: false, extracted_id: currentId };
+  const info = JSON.parse(gh('release', 'view', `extracted/${releaseId}`, '--repo', REPOSITORY, '--json', 'assets'));
+  const next = { ...previous, extracted: extractedPinFor(releaseId, info) };
+  fs.writeFileSync(lockFile, JSON.stringify(next, null, 2) + '\n');
+  return { adopted: true, extracted_id: releaseId, previous_extracted_id: currentId };
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const index = process.argv.indexOf('--release');
+  const extractedIndex = process.argv.indexOf('--extracted');
   let result;
   try {
-    result = await adopt({ requested: index > 0 ? process.argv[index + 1] : undefined, allowWithheld: process.argv.includes('--allow-withheld-mappings') });
+    if (extractedIndex > 0) {
+      const nextArg = process.argv[extractedIndex + 1];
+      const requested = nextArg && !nextArg.startsWith('--') ? nextArg : 'latest';
+      result = await adoptExtracted({ requested });
+    } else {
+      result = await adopt({ requested: index > 0 ? process.argv[index + 1] : undefined, allowWithheld: process.argv.includes('--allow-withheld-mappings') });
+    }
   } catch (error) {
     // An annotation on the workflow run, then a failed step: nothing is committed or deployed.
     console.error(`::error title=Data release not adopted::${String(error.message).replace(/\r?\n/g, ' ')}`);
@@ -245,5 +294,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
   console.log(JSON.stringify(result));
   if (process.env.GITHUB_OUTPUT)
-    fs.appendFileSync(process.env.GITHUB_OUTPUT, `adopted=${result.adopted}\nrelease_id=${result.release_id}\n`);
+    fs.appendFileSync(process.env.GITHUB_OUTPUT, `adopted=${result.adopted}\nrelease_id=${result.release_id ?? result.extracted_id}\n`);
 }

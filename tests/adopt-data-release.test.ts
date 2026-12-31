@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { afterAll, describe, expect, it } from "vitest";
-import { FIRST_RELEASE_COMMIT_CHECKED, checkReleaseCommit, chooseRelease, lockFor, rebuiltByProducerChecks, releaseCommitChecked, servingReleases, withheldMappings } from "../scripts/adopt-data-release.mjs";
+import { FIRST_RELEASE_COMMIT_CHECKED, checkReleaseCommit, chooseExtracted, chooseRelease, extractedPinFor, extractedReleases, lockFor, rebuiltByProducerChecks, releaseCommitChecked, servingReleases, withheldMappings } from "../scripts/adopt-data-release.mjs";
 import lock from "../benchmark-data.lock.json";
 
 const release = (id: string, createdAt: string, extra = {}) => ({ tagName: `serving/${id}`, createdAt, isDraft: false, ...extra });
@@ -199,5 +199,31 @@ describe("data release adoption", () => {
     ] };
     expect(withheldMappings(previous, next)).toEqual(["a"]);
     expect(withheldMappings(null, next)).toEqual([]);
+  });
+  it("orders, chooses and pins extracted SQLite releases safely", () => {
+    const ext = [
+      { tagName: "extracted/2026-12-30-bbbbbbbbbbbb", createdAt: "2026-12-30T12:00:00Z", isDraft: false },
+      { tagName: "serving/2026-12-30-cccccccccccc", createdAt: "2026-12-30T13:00:00Z", isDraft: false },
+      { tagName: "extracted/2026-12-25-aaaaaaaaaaaa", createdAt: "2026-12-25T10:00:00Z", isDraft: false },
+      { tagName: "extracted/2026-12-31-dddddddddddd", createdAt: "2026-12-31T01:00:00Z", isDraft: true },
+    ];
+    const ordered = extractedReleases(ext);
+    expect(ordered.map((r: { tagName: string }) => r.tagName)).toEqual([
+      "extracted/2026-12-25-aaaaaaaaaaaa",
+      "extracted/2026-12-30-bbbbbbbbbbbb",
+    ]);
+    expect(chooseExtracted(ordered, "2026-12-25-aaaaaaaaaaaa", "latest")).toBe("2026-12-30-bbbbbbbbbbbb");
+    expect(chooseExtracted(ordered, "2026-12-30-bbbbbbbbbbbb", "latest")).toBeNull();
+    expect(() => chooseExtracted(ordered, "2026-12-30-bbbbbbbbbbbb", "2026-12-25-aaaaaaaaaaaa")).toThrow("older");
+    expect(() => chooseExtracted(ordered, null, "2026-12-29-eeeeeeeeeeee")).toThrow("No published");
+    const sha = "a".repeat(64);
+    expect(extractedPinFor("2026-12-30-bbbbbbbbbbbb", {
+      assets: [{ name: "extracted-2026-12-30-bbbbbbbbbbbb.sqlite", digest: `sha256:${sha}` }],
+    })).toEqual({
+      tag: "extracted/2026-12-30-bbbbbbbbbbbb",
+      file: "extracted-2026-12-30-bbbbbbbbbbbb.sqlite",
+      sha256: sha,
+    });
+    expect(() => extractedPinFor("2026-12-30-bbbbbbbbbbbb", { assets: [] })).toThrow("lacks");
   });
 });

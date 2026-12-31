@@ -1,6 +1,6 @@
 # Rewire benchmark website
 
-The benchmark frontend and public query/contribution API. Scientific records, source evidence, ingestion and immutable release generation live in [rewire-benchmark-data](https://github.com/rewire-bio/rewire-benchmark-data). Benchmark execution lives in [rewire-benchmarks](https://github.com/rewire-bio/rewire-benchmarks); articles live in [rewire.it](https://github.com/rewire-bio/rewire.it).
+The benchmark frontend, public query API, hosted MCP server and contribution service. Reviewed scientific records, source evidence, ingestion, extraction pipelines and immutable release generation live in [rewire-benchmark-data](https://github.com/rewire-bio/rewire-benchmark-data). Benchmark execution lives in [rewire-benchmarks](https://github.com/rewire-bio/rewire-benchmarks); articles live in [rewire.it](https://github.com/rewire-bio/rewire.it) ([rewirebio.io/blog/](https://rewirebio.io/blog/)); the apex landing page lives in [rewirebio-site](https://github.com/rewire-bio/rewirebio-site) ([rewirebio.io](https://rewirebio.io/)); companion MCP servers live in [rdf-kg-mcp](https://github.com/rewire-bio/rdf-kg-mcp) and [genomics-mcp](https://github.com/rewire-bio/genomics-mcp).
 
 ## Architecture
 
@@ -28,8 +28,8 @@ flowchart TD
 
 | Component | Owns | Released by |
 | --- | --- | --- |
-| `benchmark-data.lock.json` | The reviewed data pin: producer revision, manifest SHA-256, release ID, and the prepared file's release tag, name and SHA-256 | A pull request changing the lock |
-| Next.js server (`app/`, `lib/`, `components/`) | Rendering every page on request and the public catalogue API (`app/api/trpc/[trpc]/route.ts`) | A new image on Cloud Run |
+| `benchmark-data.lock.json` | The reviewed data pin: producer revision, manifest SHA-256, release ID, the `serving` release asset pin, and the `extracted` pipeline SQLite asset pin | A pull request changing the lock |
+| Next.js server (`app/`, `lib/`, `components/`) | Rendering every page on request, the public catalogue API (`app/api/trpc/[trpc]/route.ts`, `/api/v1/`) and the hosted MCP server (`app/mcp/route.ts`, `lib/mcp-server.ts`) | A new image on Cloud Run |
 | Container entrypoint (`scripts/server-entry.mjs`) | Checking the embedded release before starting | Part of the image |
 | Firebase Functions (`services/omics`) | Submissions, curation and mail | `firebase deploy --only functions:omics,firestore` |
 | Firestore | Private submissions, revisions, outbox and rate limits | The Functions above |
@@ -48,6 +48,15 @@ The producer publishes each release as one SQLite file (tag `serving/<release>`,
 - **Downloads** are site paths (`/omics/...`, `/benchmark-literature/...`). The server redirects each to the exact gzip `source` the pinned manifest lists, and returns 404 for anything it does not list.
 
 Nothing is prerendered at build time. Next builds against an empty data directory, so a build that tries to read release data fails.
+
+### Hosted MCP server (`/mcp/`)
+
+`https://benchmarks.rewirebio.io/mcp/` serves a read-only Streamable HTTP Model Context Protocol endpoint (the Cloudflare Worker rewrites `/mcp` to `/mcp/` with CORS headers). It serves both:
+
+- the pinned curated catalogue (`serving/<id>`), and
+- the pinned pipeline output and whole-corpus SQLite export (`extracted/<id>`, read by `lib/extracted.ts`, kept strictly separate from released benchmark pages and rankings).
+
+Update the `extracted` pin in `benchmark-data.lock.json` with `node scripts/adopt-data-release.mjs --extracted [latest|<release-id>]`.
 
 ### Edge cache
 

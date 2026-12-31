@@ -10,6 +10,7 @@ import { EXTRACTED_TABLES, extractedFile, extractedInfo, extractedNames, extract
 const FIXTURE = path.join(__dirname, "fixtures/extracted/extracted-2026-12-25-aaaaaaaaaaaa.sqlite");
 const PAPER = "doi:10.1/x";
 const realRoot = process.env.REWIRE_DATA_ROOT;
+const realPin = process.env.REWIRE_DATA_PIN;
 
 function useRoot(withFile: boolean) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "extracted-"));
@@ -34,6 +35,8 @@ async function callTool(name: string, args: Record<string, unknown> = {}) {
 afterEach(() => {
   if (realRoot === undefined) delete process.env.REWIRE_DATA_ROOT;
   else process.env.REWIRE_DATA_ROOT = realRoot;
+  if (realPin === undefined) delete process.env.REWIRE_DATA_PIN;
+  else process.env.REWIRE_DATA_PIN = realPin;
 });
 
 describe("extracted pipeline data", () => {
@@ -183,6 +186,21 @@ describe("extracted pipeline data", () => {
     const extracted = list.result.tools.filter((t: { name: string }) => t.name.includes("extracted"));
     expect(extracted.map((t: { name: string }) => t.name)).toEqual(["extracted_data_info", "list_extracted_papers", "get_extracted_rows", "search_extracted_names"]);
     for (const tool of extracted) expect(tool.description).toContain("separate from the released records");
+  });
+
+  it("fails closed when a pinned extracted file is missing and keeps bracketed plain text as strings", () => {
+    const root = useRoot(true);
+    process.env.REWIRE_DATA_PIN = JSON.stringify({
+      extracted: { file: "extracted-2026-12-30-bbbbbbbbbbbb.sqlite" },
+    });
+    expect(extractedFile()).toBeNull();
+    delete process.env.REWIRE_DATA_PIN;
+    const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+    const db = new DatabaseSync(path.join(root, "extracted", path.basename(FIXTURE)));
+    db.exec(`INSERT INTO paper VALUES ('doi:10.1/retracted', 'archive', 'v1', '${"a".repeat(40)}', '["Retracted"]', 'paper', NULL)`);
+    db.close();
+    const found = (extractedPapers({ query: "retracted" }) as any).papers;
+    expect(found).toMatchObject([{ work_id: "doi:10.1/retracted", title: '["Retracted"]' }]);
   });
 
   it("is read by the /mcp tools only: pages, boards and the API never import it (rule P14)", () => {

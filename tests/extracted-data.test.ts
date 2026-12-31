@@ -197,7 +197,7 @@ describe("extracted pipeline data", () => {
     delete process.env.REWIRE_DATA_PIN;
     const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
     const db = new DatabaseSync(path.join(root, "extracted", path.basename(FIXTURE)));
-    db.exec(`INSERT INTO paper VALUES ('doi:10.1/retracted', 'archive', 'v1', '${"a".repeat(40)}', '["Retracted"]', 'paper', NULL)`);
+    db.exec(`INSERT INTO paper(work_id, stage, version, head, title, kind) VALUES ('doi:10.1/retracted', 'archive', 'v1', '${"a".repeat(40)}', '["Retracted"]', 'paper')`);
     db.close();
     const found = (extractedPapers({ query: "retracted" }) as any).papers;
     expect(found).toMatchObject([{ work_id: "doi:10.1/retracted", title: '["Retracted"]' }]);
